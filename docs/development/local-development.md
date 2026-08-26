@@ -13,7 +13,7 @@
 
 - `PORT`：API 端口，示例为 `3000`；
 - `CORS_ORIGIN`：允许的 Web 来源，示例为 `http://localhost:5173`；
-- `DATABASE_URL`：MySQL 连接 URL；Phase 0 不连接业务模型，但 Prisma 配置需要该值。
+- `DATABASE_URL`：MySQL 连接 URL；Prisma 7.10.0 的根 `prisma.config.ts` 读取该值。Phase 0 不建立数据库连接，也没有 generator、业务模型或 Migration。
 
 `.env`、密钥、上传目录、依赖、构建产物和覆盖率输出均被 Git 忽略。
 
@@ -39,7 +39,18 @@ npm run dev:web
 - API：`3000`
 - MySQL：`3306`
 
-Web 开发服务器会将 `/api` 代理到 API。健康检查位于 `GET /api/v1/health`。
+正常启动时，Web 开发服务器仅绑定 `127.0.0.1:5173`，并将 `/api` 代理到 API。健康检查位于 `GET /api/v1/health`。
+
+## 可选实体手机 LAN 测试
+
+只有需要实体手机访问开发页面时，才在两个终端中显式运行：
+
+```bash
+npm run dev:api
+npm run dev:web:lan
+```
+
+警告：`dev:web:lan` 绑定 `0.0.0.0`，会把 Vite 开发服务器和 `/api` 代理暴露给本地网络。仅在可信局域网中短时使用，并在测试后立即停止。此命令不提供 HTTPS、安全边界或生产部署能力。
 
 ## 质量命令
 
@@ -52,6 +63,8 @@ npm run build
 npm run prisma:validate
 git diff --check
 ```
+
+Prisma 7 使用根 `prisma.config.ts` 指向 `prisma/schema.prisma`，并将未来 Migration 路径固定为 `prisma/migrations`。Phase 0 不应创建该目录、Migration、generator、client 或数据库连接。
 
 ## 可选 MySQL 8.4
 

@@ -1,10 +1,5 @@
-generator client {
-  provider = "prisma-client-js"
-}
-
 datasource db {
   provider = "mysql"
-  url      = env("DATABASE_URL")
 }
 
-// Phase 0 intentionally defines no business models and no migrations.
+// Phase 0 intentionally defines no generator, business models, or migrations.
