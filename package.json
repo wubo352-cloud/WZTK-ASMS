@@ -1,0 +1,42 @@
+{
+  "name": "wztk-asms",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Responsive Phase 0 monorepo scaffold for WZTK-ASMS",
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=11"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "overrides": {
+    "deepmerge-ts": "8.0.2"
+  },
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev --workspace @wztk/api\" \"npm run dev --workspace @wztk/web\"",
+    "dev:api": "npm run dev --workspace @wztk/api",
+    "dev:web": "npm run dev --workspace @wztk/web",
+    "dev:web:lan": "npm run dev:lan --workspace @wztk/web",
+    "build": "npm run build --workspace @wztk/contracts && npm run build --workspace @wztk/api && npm run build --workspace @wztk/web",
+    "lint": "eslint .",
+    "type-check": "npm run type-check --workspace @wztk/contracts && npm run type-check --workspace @wztk/api && npm run type-check --workspace @wztk/web",
+    "test": "npm run test --workspace @wztk/api && npm run test --workspace @wztk/web",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "prisma:validate": "prisma validate"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "concurrently": "10.0.5",
+    "dotenv": "17.4.2",
+    "eslint": "10.9.1",
+    "eslint-plugin-react-refresh": "0.4.24",
+    "globals": "16.4.0",
+    "prettier": "3.9.6",
+    "prisma": "7.10.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.68.0"
+  }
+}

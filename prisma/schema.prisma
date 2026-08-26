@@ -1,0 +1,5 @@
+datasource db {
+  provider = "mysql"
+}
+
+// Phase 0 intentionally defines no generator, business models, or migrations.
