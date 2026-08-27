@@ -1,0 +1,63 @@
+# P1 Enum Dictionary
+
+Chinese display names are review labels only. Persisted code values remain uppercase English identifiers.
+
+| Enum                | Code                     | Chinese display |
+| ------------------- | ------------------------ | --------------- |
+| `RoleCode`          | `SYSTEM_ADMIN`           | 系统管理员      |
+| `RoleCode`          | `EXECUTIVE_VIEWER`       | 公司高层        |
+| `RoleCode`          | `AFTER_SALES_SUPERVISOR` | 售后主管        |
+| `RoleCode`          | `PROJECT_MANAGER`        | 项目经理        |
+| `RoleCode`          | `ENGINEER`               | 工程师          |
+| `UserStatus`        | `ACTIVE`                 | 启用            |
+| `UserStatus`        | `DISABLED`               | 停用            |
+| `UserStatus`        | `LOCKED`                 | 锁定            |
+| `ProjectStatus`     | `NORMAL`                 | 正常            |
+| `ProjectStatus`     | `RISK`                   | 风险            |
+| `ProjectStatus`     | `ABNORMAL`               | 异常            |
+| `ProjectStatus`     | `COMPLETED`              | 已完成          |
+| `ProjectStatus`     | `ARCHIVED`               | 已归档          |
+| `RiskLevel`         | `NONE`                   | 无风险          |
+| `RiskLevel`         | `LOW`                    | 低              |
+| `RiskLevel`         | `MEDIUM`                 | 中              |
+| `RiskLevel`         | `HIGH`                   | 高              |
+| `RiskLevel`         | `CRITICAL`               | 严重            |
+| `ProjectMemberRole` | `PROJECT_MANAGER`        | 项目经理        |
+| `ProjectMemberRole` | `ENGINEER`               | 工程师          |
+| `ProjectMemberRole` | `OBSERVER`               | 观察者          |
+| `TaskStatus`        | `TODO`                   | 待处理          |
+| `TaskStatus`        | `IN_PROGRESS`            | 处理中          |
+| `TaskStatus`        | `BLOCKED`                | 受阻            |
+| `TaskStatus`        | `DONE`                   | 已完成          |
+| `TaskStatus`        | `CANCELLED`              | 已取消          |
+| `ReportWorkType`    | `ONSITE`                 | 现场            |
+| `ReportWorkType`    | `REMOTE`                 | 远程            |
+| `ReportWorkType`    | `TRAVEL`                 | 差旅            |
+| `ReportWorkType`    | `SUPPORT`                | 支援            |
+| `ReportWorkType`    | `OTHER`                  | 其他            |
+| `IssueStatus`       | `OPEN`                   | 待处理          |
+| `IssueStatus`       | `IN_PROGRESS`            | 处理中          |
+| `IssueStatus`       | `VERIFYING`              | 待验证          |
+| `IssueStatus`       | `CLOSED`                 | 已关闭          |
+| `IssueCategory`     | `MECHANICAL`             | 机械            |
+| `IssueCategory`     | `ELECTRICAL`             | 电气            |
+| `IssueCategory`     | `SOFTWARE`               | 软件            |
+| `IssueCategory`     | `PROCESS`                | 工艺            |
+| `IssueCategory`     | `QUALITY`                | 品质            |
+| `IssueCategory`     | `OTHER`                  | 其他            |
+| `AttachmentType`    | `PHOTO`                  | 照片            |
+| `AttachmentType`    | `PDF`                    | PDF             |
+| `AttachmentType`    | `EXCEL`                  | Excel           |
+| `AttachmentType`    | `OTHER`                  | 其他            |
+| `AuditAction`       | `LOGIN`                  | 登录            |
+| `AuditAction`       | `LOGOUT`                 | 退出            |
+| `AuditAction`       | `CREATE`                 | 创建            |
+| `AuditAction`       | `UPDATE`                 | 更新            |
+| `AuditAction`       | `DELETE`                 | 删除            |
+| `AuditAction`       | `SUBMIT`                 | 提交            |
+| `AuditAction`       | `TRANSITION`             | 状态流转        |
+| `AuditAction`       | `CLOSE`                  | 关闭            |
+| `AuditAction`       | `REOPEN`                 | 重新打开        |
+| `AuditAction`       | `UPLOAD`                 | 上传            |
+| `AuditAction`       | `DOWNLOAD`               | 下载            |
+| `AuditAction`       | `ACCESS_DENIED`          | 权限拒绝        |
