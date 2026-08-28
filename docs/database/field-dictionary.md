@@ -36,30 +36,30 @@ Unless noted otherwise, `id`, `created_by`, and `updated_by` are UUID strings st
 
 ## Business Records
 
-| Table            | Field summary                                                                                                                                                                          |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `daily_reports`  | Allows multiple rows for the same engineer, project, and `report_date`; `client_request_id` is globally unique to prevent duplicate retry submissions.                                 |
-| `issues`         | `issue_no` and `client_request_id` are unique; `status`, `category`, `risk_level`, `due_on`, and `owner_id` support issue workflow and filtering.                                      |
-| `issue_logs`     | Append-only issue history; `from_status` and `to_status` record state changes when applicable; no update or soft-delete lifecycle is modeled.                                          |
-| `attachments`    | `storage_key` is unique; file metadata records MIME, size, hash, uploader, project, and optional daily-report or issue link. Server validation must enforce exactly one business link. |
-| `operation_logs` | Append-only audit log with actor, action, object reference, request id, hashed network metadata, and optional JSON summary.                                                            |
+| Table            | Field summary                                                                                                                                                                                                                                                                                        |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `daily_reports`  | Allows multiple rows for the same engineer, project, and `report_date`; `stage_id` records the current project stage; `problem_flag`, `customer_feedback`, and `tomorrow_plan` preserve the approved report workflow; `client_request_id` is globally unique to prevent duplicate retry submissions. |
+| `issues`         | `issue_no` and `client_request_id` are unique; `creator_id` records discovery ownership; `status`, `category`, `risk_level`, `due_on`, `owner_id`, `root_cause`, `solution`, and `verification_result` support the full closure workflow.                                                            |
+| `issue_logs`     | Append-only issue history; `from_status` and `to_status` record state changes when applicable; no update or soft-delete lifecycle is modeled.                                                                                                                                                        |
+| `attachments`    | `storage_key` is unique; file metadata records MIME, size, hash, uploader, project, and optional daily-report or issue link. Server validation must enforce exactly one business link.                                                                                                               |
+| `operation_logs` | Append-only audit log with actor, action, object reference, request id, hashed network metadata, and optional JSON summary.                                                                                                                                                                          |
 
 ## Index and Uniqueness Summary
 
-| Table              | Key constraints and indexes                                                                                             |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `roles`            | Unique `code`; soft-delete index.                                                                                       |
-| `permissions`      | Unique `code`; soft-delete index.                                                                                       |
-| `role_permissions` | Unique `(role_id, permission_id)`; permission lookup index.                                                             |
-| `users`            | Unique `employee_no`, `login_name`; role and status indexes.                                                            |
-| `user_sessions`    | Unique `refresh_token_hash`; user/expiry and revocation indexes.                                                        |
-| `customers`        | Unique `customer_code`; name and soft-delete indexes.                                                                   |
-| `projects`         | Unique `project_no`; customer, manager, status/risk, planned end, and soft-delete indexes.                              |
-| `project_members`  | Unique `(project_id, user_id)`; user/left date, role, and soft-delete indexes.                                          |
-| `project_stages`   | Unique `(project_id, sequence)`; project/status and planned end indexes.                                                |
-| `tasks`            | Project/status, owner/status, due date, and soft-delete indexes.                                                        |
-| `daily_reports`    | Unique `client_request_id`; project/report date, author/report date, work type, and soft-delete indexes.                |
-| `issues`           | Unique `issue_no`, `client_request_id`; project/status, owner/status, category/risk, due date, and soft-delete indexes. |
-| `issue_logs`       | Issue/time, actor/time, and action indexes.                                                                             |
-| `attachments`      | Unique `storage_key`; project, daily report, issue, uploader/time, type, and soft-delete indexes.                       |
-| `operation_logs`   | Actor/time, action/time, object, and request id indexes.                                                                |
+| Table              | Key constraints and indexes                                                                                                               |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `roles`            | Unique `code`; soft-delete index.                                                                                                         |
+| `permissions`      | Unique `code`; soft-delete index.                                                                                                         |
+| `role_permissions` | Unique `(role_id, permission_id)`; permission lookup index.                                                                               |
+| `users`            | Unique `employee_no`, `login_name`; role and status indexes.                                                                              |
+| `user_sessions`    | Unique `refresh_token_hash`; user/expiry and revocation indexes.                                                                          |
+| `customers`        | Unique `customer_code`; name and soft-delete indexes.                                                                                     |
+| `projects`         | Unique `project_no`; customer, manager, status/risk, planned end, and soft-delete indexes.                                                |
+| `project_members`  | Unique `(project_id, user_id)`; user/left date, role, and soft-delete indexes.                                                            |
+| `project_stages`   | Unique `(project_id, sequence)`; project/status and planned end indexes.                                                                  |
+| `tasks`            | Project/status, owner/status, due date, and soft-delete indexes.                                                                          |
+| `daily_reports`    | Unique `client_request_id`; project/report date, stage/report date, author/report date, problem flag, work type, and soft-delete indexes. |
+| `issues`           | Unique `issue_no`, `client_request_id`; project/status, creator/status, owner/status, category/risk, due date, and soft-delete indexes.   |
+| `issue_logs`       | Issue/time, actor/time, and action indexes.                                                                                               |
+| `attachments`      | Unique `storage_key`; project, daily report, issue, uploader/time, type, and soft-delete indexes.                                         |
+| `operation_logs`   | Actor/time, action/time, object, and request id indexes.                                                                                  |

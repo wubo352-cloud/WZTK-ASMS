@@ -18,8 +18,10 @@ erDiagram
   projects ||--o{ tasks : contains
   users ||--o{ tasks : owns
   projects ||--o{ daily_reports : receives
+  project_stages ||--o{ daily_reports : records
   users ||--o{ daily_reports : writes
   projects ||--o{ issues : has
+  users ||--o{ issues : creates
   users ||--o{ issues : owns
   issues ||--o{ issue_logs : records
   users ||--o{ issue_logs : writes
@@ -38,6 +40,10 @@ The `PROJECT_MANAGER` role may manage assigned projects. `ENGINEER` users may vi
 
 Frontend visibility is not authorization. Every write API must re-check user status, role permission, project membership or management scope, current record state, and optimistic concurrency where applicable.
 
+Daily-report runtime validation must confirm the submitted `stage_id` belongs to the same `project_id`. A valid project membership does not allow attaching a report to a stage from another project.
+
+Issue runtime authorization must support the approved closure workflow: engineers may create issues and advance them through verification inside their project scope; project managers or after-sales supervisors perform final closure; only after-sales supervisors may reopen a closed issue, and a reason is required.
+
 ## Consistency Rules
 
 - All mutable business tables use `created_at`, `updated_at`, optional `deleted_at`, `created_by`, `updated_by`, and `version`.
@@ -47,6 +53,8 @@ Frontend visibility is not authorization. Every write API must re-check user sta
 - `daily_reports.client_request_id` and `issues.client_request_id` prevent duplicate weak-network retries.
 - `attachments.storage_key` is unique and stores a logical object key, not a machine path.
 - `attachments` must be linked to exactly one business record type after implementation validation: either a daily report or an issue. Prisma cannot express that cross-field check portably for MySQL, so the server layer must enforce it.
+- MVP attachment type values are limited to `PHOTO`, `PDF`, and `EXCEL`. Video and broad catch-all file types are deferred until an explicit upload-security task defines validation and storage rules.
+- The issue status flow is `OPEN` -> `ANALYZING` -> `RESOLVING` -> `VERIFYING` -> `CLOSED`. Reopen returns a closed issue to the appropriate active state through a logged transition with a supervisor reason.
 - Dates saved as business dates use `DATE`; timestamps use UTC `DateTime(3)`. Dashboard "today" and report business date calculations use `Asia/Shanghai`.
 
 ## Deferred Tables and Features

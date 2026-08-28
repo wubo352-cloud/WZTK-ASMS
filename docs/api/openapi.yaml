@@ -221,6 +221,11 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: stage_id
+          in: query
+          schema:
+            type: string
+            format: uuid
         - name: author_id
           in: query
           schema:
@@ -249,7 +254,8 @@ paths:
       summary: Submit a daily report.
       description: >
         Multiple reports are allowed for the same engineer, project, and business
-        date. `client_request_id` makes weak-network retries idempotent.
+        date. `stage_id` is required and must belong to the same `project_id`.
+        `client_request_id` makes weak-network retries idempotent.
       requestBody:
         required: true
         content:
@@ -328,6 +334,10 @@ paths:
       tags:
         - Issues
       summary: Create an issue.
+      description: >
+        Engineers may create issues only within their authorized project scope.
+        The server records `creator_id` from the authenticated user and uses
+        `client_request_id` for retry idempotency.
       requestBody:
         required: true
         content:
@@ -374,6 +384,11 @@ paths:
       tags:
         - Issues
       summary: Move an issue through an allowed state transition.
+      description: >
+        The status lifecycle is OPEN -> ANALYZING -> RESOLVING -> VERIFYING ->
+        CLOSED. Engineers may advance issues through VERIFYING. Project managers
+        or after-sales supervisors perform final closure. Only after-sales
+        supervisors may reopen a CLOSED issue, and a reason is required.
       parameters:
         - $ref: '#/components/parameters/Id'
       requestBody:
@@ -623,9 +638,16 @@ components:
       type: string
       enum:
         - OPEN
-        - IN_PROGRESS
+        - ANALYZING
+        - RESOLVING
         - VERIFYING
         - CLOSED
+    AttachmentType:
+      type: string
+      enum:
+        - PHOTO
+        - PDF
+        - EXCEL
     IssueCategory:
       type: string
       enum:
@@ -886,10 +908,13 @@ components:
       required:
         - id
         - project_id
+        - stage_id
         - author_id
         - report_date
         - work_type
         - content
+        - problem_flag
+        - tomorrow_plan
         - submitted_at
         - version
       properties:
@@ -899,6 +924,10 @@ components:
         project_id:
           type: string
           format: uuid
+        stage_id:
+          type: string
+          format: uuid
+          description: Must belong to the same project as `project_id`.
         author_id:
           type: string
           format: uuid
@@ -914,6 +943,12 @@ components:
           type: integer
           minimum: 0
           maximum: 100
+        problem_flag:
+          type: boolean
+        customer_feedback:
+          type: string
+        tomorrow_plan:
+          type: string
         submitted_at:
           type: string
           format: date-time
@@ -923,14 +958,21 @@ components:
       type: object
       required:
         - project_id
+        - stage_id
         - report_date
         - work_type
         - content
+        - problem_flag
+        - tomorrow_plan
         - client_request_id
       properties:
         project_id:
           type: string
           format: uuid
+        stage_id:
+          type: string
+          format: uuid
+          description: Must belong to the same project as `project_id`.
         report_date:
           type: string
           format: date
@@ -942,6 +984,12 @@ components:
           type: integer
           minimum: 0
           maximum: 100
+        problem_flag:
+          type: boolean
+        customer_feedback:
+          type: string
+        tomorrow_plan:
+          type: string
         client_request_id:
           type: string
           maxLength: 80
@@ -973,6 +1021,7 @@ components:
         - id
         - issue_no
         - project_id
+        - creator_id
         - title
         - description
         - status
@@ -988,6 +1037,10 @@ components:
         project_id:
           type: string
           format: uuid
+        creator_id:
+          type: string
+          format: uuid
+          description: Authenticated user who originally created the issue.
         owner_id:
           type: string
           format: uuid
@@ -1004,6 +1057,15 @@ components:
         due_on:
           type: string
           format: date
+        root_cause:
+          type: string
+          description: Cause analysis captured during ANALYZING or later.
+        solution:
+          type: string
+          description: Improvement or countermeasure captured during RESOLVING or later.
+        verification_result:
+          type: string
+          description: Validation evidence captured before or during VERIFYING.
         closed_at:
           type: string
           format: date-time
@@ -1035,6 +1097,12 @@ components:
         due_on:
           type: string
           format: date
+        root_cause:
+          type: string
+        solution:
+          type: string
+        verification_result:
+          type: string
         client_request_id:
           type: string
           maxLength: 80
@@ -1046,6 +1114,18 @@ components:
       properties:
         to_status:
           $ref: '#/components/schemas/IssueStatus'
+        root_cause:
+          type: string
+          description: Required by runtime rules when moving through analysis if not already present.
+        solution:
+          type: string
+          description: Required by runtime rules when moving through resolution if not already present.
+        verification_result:
+          type: string
+          description: Required by runtime rules before final closure if not already present.
+        reopen_reason:
+          type: string
+          description: Required when an after-sales supervisor reopens a closed issue.
         comment:
           type: string
         version:

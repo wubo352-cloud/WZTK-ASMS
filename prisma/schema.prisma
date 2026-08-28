@@ -56,7 +56,8 @@ enum ReportWorkType {
 
 enum IssueStatus {
   OPEN
-  IN_PROGRESS
+  ANALYZING
+  RESOLVING
   VERIFYING
   CLOSED
 }
@@ -74,7 +75,6 @@ enum AttachmentType {
   PHOTO
   PDF
   EXCEL
-  OTHER
 }
 
 enum AuditAction {
@@ -169,7 +169,8 @@ model User {
   project_memberships ProjectMember[]
   assigned_tasks      Task[]
   daily_reports       DailyReport[]
-  owned_issues        Issue[]
+  created_issues      Issue[]         @relation("IssueCreator")
+  owned_issues        Issue[]         @relation("IssueOwner")
   issue_logs          IssueLog[]
   attachments         Attachment[]
   operation_logs      OperationLog[]
@@ -218,32 +219,32 @@ model Customer {
 }
 
 model Project {
-  id                String          @id @default(uuid()) @db.Char(36)
-  customer_id       String          @db.Char(36)
-  manager_id        String          @db.Char(36)
-  project_no        String          @unique @db.VarChar(60)
-  name              String          @db.VarChar(160)
-  status            ProjectStatus   @default(NORMAL)
-  risk_level        RiskLevel       @default(NONE)
-  planned_start_on  DateTime?       @db.Date
-  planned_end_on    DateTime?       @db.Date
-  actual_start_on   DateTime?       @db.Date
-  actual_end_on     DateTime?       @db.Date
-  description       String?         @db.Text
-  created_at        DateTime        @default(now()) @db.DateTime(3)
-  updated_at        DateTime        @updatedAt @db.DateTime(3)
-  deleted_at        DateTime?       @db.DateTime(3)
-  created_by        String?         @db.Char(36)
-  updated_by        String?         @db.Char(36)
-  version           Int             @default(1)
-  customer          Customer        @relation(fields: [customer_id], references: [id])
-  manager           User            @relation(fields: [manager_id], references: [id])
-  members           ProjectMember[]
-  stages            ProjectStage[]
-  tasks             Task[]
-  daily_reports     DailyReport[]
-  issues            Issue[]
-  attachments       Attachment[]
+  id               String          @id @default(uuid()) @db.Char(36)
+  customer_id      String          @db.Char(36)
+  manager_id       String          @db.Char(36)
+  project_no       String          @unique @db.VarChar(60)
+  name             String          @db.VarChar(160)
+  status           ProjectStatus   @default(NORMAL)
+  risk_level       RiskLevel       @default(NONE)
+  planned_start_on DateTime?       @db.Date
+  planned_end_on   DateTime?       @db.Date
+  actual_start_on  DateTime?       @db.Date
+  actual_end_on    DateTime?       @db.Date
+  description      String?         @db.Text
+  created_at       DateTime        @default(now()) @db.DateTime(3)
+  updated_at       DateTime        @updatedAt @db.DateTime(3)
+  deleted_at       DateTime?       @db.DateTime(3)
+  created_by       String?         @db.Char(36)
+  updated_by       String?         @db.Char(36)
+  version          Int             @default(1)
+  customer         Customer        @relation(fields: [customer_id], references: [id])
+  manager          User            @relation(fields: [manager_id], references: [id])
+  members          ProjectMember[]
+  stages           ProjectStage[]
+  tasks            Task[]
+  daily_reports    DailyReport[]
+  issues           Issue[]
+  attachments      Attachment[]
 
   @@index([customer_id])
   @@index([manager_id])
@@ -277,20 +278,21 @@ model ProjectMember {
 }
 
 model ProjectStage {
-  id             String     @id @default(uuid()) @db.Char(36)
-  project_id     String     @db.Char(36)
+  id             String        @id @default(uuid()) @db.Char(36)
+  project_id     String        @db.Char(36)
   sequence       Int
-  name           String     @db.VarChar(120)
-  status         TaskStatus @default(TODO)
-  planned_end_on DateTime?  @db.Date
-  completed_at   DateTime?  @db.DateTime(3)
-  created_at     DateTime   @default(now()) @db.DateTime(3)
-  updated_at     DateTime   @updatedAt @db.DateTime(3)
-  deleted_at     DateTime?  @db.DateTime(3)
-  created_by     String?    @db.Char(36)
-  updated_by     String?    @db.Char(36)
-  version        Int        @default(1)
-  project        Project    @relation(fields: [project_id], references: [id])
+  name           String        @db.VarChar(120)
+  status         TaskStatus    @default(TODO)
+  planned_end_on DateTime?     @db.Date
+  completed_at   DateTime?     @db.DateTime(3)
+  created_at     DateTime      @default(now()) @db.DateTime(3)
+  updated_at     DateTime      @updatedAt @db.DateTime(3)
+  deleted_at     DateTime?     @db.DateTime(3)
+  created_by     String?       @db.Char(36)
+  updated_by     String?       @db.Char(36)
+  version        Int           @default(1)
+  project        Project       @relation(fields: [project_id], references: [id])
+  daily_reports  DailyReport[]
 
   @@unique([project_id, sequence])
   @@index([project_id, status])
@@ -327,11 +329,15 @@ model Task {
 model DailyReport {
   id                String         @id @default(uuid()) @db.Char(36)
   project_id        String         @db.Char(36)
+  stage_id          String         @db.Char(36)
   author_id         String         @db.Char(36)
   report_date       DateTime       @db.Date
   work_type         ReportWorkType
   content           String         @db.Text
   progress_percent  Int?
+  problem_flag      Boolean        @default(false)
+  customer_feedback String?        @db.Text
+  tomorrow_plan     String         @db.Text
   client_request_id String         @unique @db.VarChar(80)
   submitted_at      DateTime       @default(now()) @db.DateTime(3)
   created_at        DateTime       @default(now()) @db.DateTime(3)
@@ -341,42 +347,51 @@ model DailyReport {
   updated_by        String?        @db.Char(36)
   version           Int            @default(1)
   project           Project        @relation(fields: [project_id], references: [id])
+  stage             ProjectStage   @relation(fields: [stage_id], references: [id])
   author            User           @relation(fields: [author_id], references: [id])
   attachments       Attachment[]
 
   @@index([project_id, report_date])
+  @@index([stage_id, report_date])
   @@index([author_id, report_date])
+  @@index([problem_flag])
   @@index([work_type])
   @@index([deleted_at])
   @@map("daily_reports")
 }
 
 model Issue {
-  id                String        @id @default(uuid()) @db.Char(36)
-  project_id        String        @db.Char(36)
-  owner_id          String?       @db.Char(36)
-  issue_no          String        @unique @db.VarChar(60)
-  title             String        @db.VarChar(160)
-  description       String        @db.Text
-  status            IssueStatus   @default(OPEN)
-  category          IssueCategory
-  risk_level        RiskLevel     @default(MEDIUM)
-  due_on            DateTime?     @db.Date
-  discovered_at     DateTime      @default(now()) @db.DateTime(3)
-  closed_at         DateTime?     @db.DateTime(3)
-  client_request_id String        @unique @db.VarChar(80)
-  created_at        DateTime      @default(now()) @db.DateTime(3)
-  updated_at        DateTime      @updatedAt @db.DateTime(3)
-  deleted_at        DateTime?     @db.DateTime(3)
-  created_by        String?       @db.Char(36)
-  updated_by        String?       @db.Char(36)
-  version           Int           @default(1)
-  project           Project       @relation(fields: [project_id], references: [id])
-  owner             User?         @relation(fields: [owner_id], references: [id])
-  logs              IssueLog[]
-  attachments       Attachment[]
+  id                  String        @id @default(uuid()) @db.Char(36)
+  project_id          String        @db.Char(36)
+  creator_id          String        @db.Char(36)
+  owner_id            String?       @db.Char(36)
+  issue_no            String        @unique @db.VarChar(60)
+  title               String        @db.VarChar(160)
+  description         String        @db.Text
+  status              IssueStatus   @default(OPEN)
+  category            IssueCategory
+  risk_level          RiskLevel     @default(MEDIUM)
+  due_on              DateTime?     @db.Date
+  root_cause          String?       @db.Text
+  solution            String?       @db.Text
+  verification_result String?       @db.Text
+  discovered_at       DateTime      @default(now()) @db.DateTime(3)
+  closed_at           DateTime?     @db.DateTime(3)
+  client_request_id   String        @unique @db.VarChar(80)
+  created_at          DateTime      @default(now()) @db.DateTime(3)
+  updated_at          DateTime      @updatedAt @db.DateTime(3)
+  deleted_at          DateTime?     @db.DateTime(3)
+  created_by          String?       @db.Char(36)
+  updated_by          String?       @db.Char(36)
+  version             Int           @default(1)
+  project             Project       @relation(fields: [project_id], references: [id])
+  creator             User          @relation("IssueCreator", fields: [creator_id], references: [id])
+  owner               User?         @relation("IssueOwner", fields: [owner_id], references: [id])
+  logs                IssueLog[]
+  attachments         Attachment[]
 
   @@index([project_id, status])
+  @@index([creator_id, status])
   @@index([owner_id, status])
   @@index([category, risk_level])
   @@index([due_on])

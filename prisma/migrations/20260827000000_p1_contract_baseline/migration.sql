@@ -221,11 +221,15 @@ CREATE TABLE `tasks` (
 CREATE TABLE `daily_reports` (
     `id` CHAR(36) NOT NULL,
     `project_id` CHAR(36) NOT NULL,
+    `stage_id` CHAR(36) NOT NULL,
     `author_id` CHAR(36) NOT NULL,
     `report_date` DATE NOT NULL,
     `work_type` ENUM('ONSITE', 'REMOTE', 'TRAVEL', 'SUPPORT', 'OTHER') NOT NULL,
     `content` TEXT NOT NULL,
     `progress_percent` INTEGER NULL,
+    `problem_flag` BOOLEAN NOT NULL DEFAULT false,
+    `customer_feedback` TEXT NULL,
+    `tomorrow_plan` TEXT NOT NULL,
     `client_request_id` VARCHAR(80) NOT NULL,
     `submitted_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -237,7 +241,9 @@ CREATE TABLE `daily_reports` (
 
     UNIQUE INDEX `daily_reports_client_request_id_key`(`client_request_id`),
     INDEX `daily_reports_project_id_report_date_idx`(`project_id`, `report_date`),
+    INDEX `daily_reports_stage_id_report_date_idx`(`stage_id`, `report_date`),
     INDEX `daily_reports_author_id_report_date_idx`(`author_id`, `report_date`),
+    INDEX `daily_reports_problem_flag_idx`(`problem_flag`),
     INDEX `daily_reports_work_type_idx`(`work_type`),
     INDEX `daily_reports_deleted_at_idx`(`deleted_at`),
     PRIMARY KEY (`id`)
@@ -247,14 +253,18 @@ CREATE TABLE `daily_reports` (
 CREATE TABLE `issues` (
     `id` CHAR(36) NOT NULL,
     `project_id` CHAR(36) NOT NULL,
+    `creator_id` CHAR(36) NOT NULL,
     `owner_id` CHAR(36) NULL,
     `issue_no` VARCHAR(60) NOT NULL,
     `title` VARCHAR(160) NOT NULL,
     `description` TEXT NOT NULL,
-    `status` ENUM('OPEN', 'IN_PROGRESS', 'VERIFYING', 'CLOSED') NOT NULL DEFAULT 'OPEN',
+    `status` ENUM('OPEN', 'ANALYZING', 'RESOLVING', 'VERIFYING', 'CLOSED') NOT NULL DEFAULT 'OPEN',
     `category` ENUM('MECHANICAL', 'ELECTRICAL', 'SOFTWARE', 'PROCESS', 'QUALITY', 'OTHER') NOT NULL,
     `risk_level` ENUM('NONE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL') NOT NULL DEFAULT 'MEDIUM',
     `due_on` DATE NULL,
+    `root_cause` TEXT NULL,
+    `solution` TEXT NULL,
+    `verification_result` TEXT NULL,
     `discovered_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     `closed_at` DATETIME(3) NULL,
     `client_request_id` VARCHAR(80) NOT NULL,
@@ -268,6 +278,7 @@ CREATE TABLE `issues` (
     UNIQUE INDEX `issues_issue_no_key`(`issue_no`),
     UNIQUE INDEX `issues_client_request_id_key`(`client_request_id`),
     INDEX `issues_project_id_status_idx`(`project_id`, `status`),
+    INDEX `issues_creator_id_status_idx`(`creator_id`, `status`),
     INDEX `issues_owner_id_status_idx`(`owner_id`, `status`),
     INDEX `issues_category_risk_level_idx`(`category`, `risk_level`),
     INDEX `issues_due_on_idx`(`due_on`),
@@ -281,8 +292,8 @@ CREATE TABLE `issue_logs` (
     `issue_id` CHAR(36) NOT NULL,
     `actor_id` CHAR(36) NOT NULL,
     `action` ENUM('LOGIN', 'LOGOUT', 'CREATE', 'UPDATE', 'DELETE', 'SUBMIT', 'TRANSITION', 'CLOSE', 'REOPEN', 'UPLOAD', 'DOWNLOAD', 'ACCESS_DENIED') NOT NULL,
-    `from_status` ENUM('OPEN', 'IN_PROGRESS', 'VERIFYING', 'CLOSED') NULL,
-    `to_status` ENUM('OPEN', 'IN_PROGRESS', 'VERIFYING', 'CLOSED') NULL,
+    `from_status` ENUM('OPEN', 'ANALYZING', 'RESOLVING', 'VERIFYING', 'CLOSED') NULL,
+    `to_status` ENUM('OPEN', 'ANALYZING', 'RESOLVING', 'VERIFYING', 'CLOSED') NULL,
     `comment` TEXT NULL,
     `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
@@ -299,7 +310,7 @@ CREATE TABLE `attachments` (
     `daily_report_id` CHAR(36) NULL,
     `issue_id` CHAR(36) NULL,
     `uploader_id` CHAR(36) NOT NULL,
-    `attachment_type` ENUM('PHOTO', 'PDF', 'EXCEL', 'OTHER') NOT NULL,
+    `attachment_type` ENUM('PHOTO', 'PDF', 'EXCEL') NOT NULL,
     `storage_key` VARCHAR(255) NOT NULL,
     `original_file_name` VARCHAR(255) NOT NULL,
     `mime_type` VARCHAR(120) NOT NULL,
@@ -379,10 +390,16 @@ ALTER TABLE `tasks` ADD CONSTRAINT `tasks_owner_id_fkey` FOREIGN KEY (`owner_id`
 ALTER TABLE `daily_reports` ADD CONSTRAINT `daily_reports_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE `daily_reports` ADD CONSTRAINT `daily_reports_stage_id_fkey` FOREIGN KEY (`stage_id`) REFERENCES `project_stages`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE `daily_reports` ADD CONSTRAINT `daily_reports_author_id_fkey` FOREIGN KEY (`author_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE `issues` ADD CONSTRAINT `issues_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `issues` ADD CONSTRAINT `issues_creator_id_fkey` FOREIGN KEY (`creator_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE `issues` ADD CONSTRAINT `issues_owner_id_fkey` FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;

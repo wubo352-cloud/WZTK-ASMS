@@ -23,6 +23,12 @@ Use stable uppercase code values for database enums and map Chinese display name
 
 Keep `project_members` as an explicit data-scope relationship. `projects.manager_id` is not sufficient authorization for engineers or project teams.
 
+Daily reports include the current `project_stages` reference plus problem flag, customer feedback, and next-day plan fields. Runtime implementation must validate that the selected stage belongs to the submitted project.
+
+Issues include creator, assignee, root-cause, solution, and verification-result fields. The status contract uses `OPEN`, `ANALYZING`, `RESOLVING`, `VERIFYING`, and `CLOSED` so later runtime work can represent discovery, analysis, improvement execution, verification, and final closure without losing state.
+
+MVP attachment types are limited to `PHOTO`, `PDF`, and `EXCEL`; broader catch-all types and video remain deferred.
+
 Do not add a Prisma Client generator in P1. This task validates schema and migration contracts only. Runtime database access, Prisma Client output, adapters, repositories, seed data, and fixtures remain deferred to later implementation tasks.
 
 Publish the first API surface as a reviewable OpenAPI contract under `docs/api/openapi.yaml`. Shared TypeScript types in `packages/contracts/src/index.ts` mirror stable enum and response shapes without importing Prisma.

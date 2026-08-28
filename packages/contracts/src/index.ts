@@ -26,12 +26,13 @@ export type TaskStatus =
 export type ReportWorkType =
   'ONSITE' | 'REMOTE' | 'TRAVEL' | 'SUPPORT' | 'OTHER';
 
-export type IssueStatus = 'OPEN' | 'IN_PROGRESS' | 'VERIFYING' | 'CLOSED';
+export type IssueStatus =
+  'OPEN' | 'ANALYZING' | 'RESOLVING' | 'VERIFYING' | 'CLOSED';
 
 export type IssueCategory =
   'MECHANICAL' | 'ELECTRICAL' | 'SOFTWARE' | 'PROCESS' | 'QUALITY' | 'OTHER';
 
-export type AttachmentType = 'PHOTO' | 'PDF' | 'EXCEL' | 'OTHER';
+export type AttachmentType = 'PHOTO' | 'PDF' | 'EXCEL';
 
 export type AuditAction =
   | 'LOGIN'
@@ -114,24 +115,72 @@ export interface ProjectMemberSummary {
 export interface DailyReportSummary {
   readonly id: string;
   readonly project_id: string;
+  readonly stage_id: string;
   readonly author_id: string;
   readonly report_date: ISODate;
   readonly work_type: ReportWorkType;
+  readonly content: string;
+  readonly progress_percent?: number;
+  readonly problem_flag: boolean;
+  readonly customer_feedback?: string;
+  readonly tomorrow_plan: string;
   readonly submitted_at: ISODateTime;
   readonly version: number;
+}
+
+export interface CreateDailyReportRequest {
+  readonly project_id: string;
+  readonly stage_id: string;
+  readonly report_date: ISODate;
+  readonly work_type: ReportWorkType;
+  readonly content: string;
+  readonly progress_percent?: number;
+  readonly problem_flag: boolean;
+  readonly customer_feedback?: string;
+  readonly tomorrow_plan: string;
+  readonly client_request_id: string;
 }
 
 export interface IssueSummary {
   readonly id: string;
   readonly issue_no: string;
   readonly project_id: string;
+  readonly creator_id: string;
   readonly owner_id?: string;
   readonly title: string;
+  readonly description: string;
   readonly status: IssueStatus;
   readonly category: IssueCategory;
   readonly risk_level: RiskLevel;
   readonly due_on?: ISODate;
+  readonly root_cause?: string;
+  readonly solution?: string;
+  readonly verification_result?: string;
   readonly version: number;
+}
+
+export interface CreateIssueRequest {
+  readonly project_id: string;
+  readonly owner_id?: string;
+  readonly title: string;
+  readonly description: string;
+  readonly category: IssueCategory;
+  readonly risk_level?: RiskLevel;
+  readonly due_on?: ISODate;
+  readonly root_cause?: string;
+  readonly solution?: string;
+  readonly verification_result?: string;
+  readonly client_request_id: string;
+}
+
+export interface IssueTransitionRequest {
+  readonly to_status: IssueStatus;
+  readonly version: number;
+  readonly root_cause?: string;
+  readonly solution?: string;
+  readonly verification_result?: string;
+  readonly reopen_reason?: string;
+  readonly comment?: string;
 }
 
 export interface DashboardSummary {

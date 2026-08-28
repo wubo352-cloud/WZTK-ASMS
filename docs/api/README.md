@@ -13,3 +13,7 @@ Contract rules:
 - Error responses use the stable `{ error, meta }` body.
 - Writes use server-side authorization, project data-scope checks, state checks, and optimistic concurrency where applicable.
 - Create endpoints for reports and issues use `client_request_id` for retry idempotency.
+- Daily-report creation requires `stage_id`; the server must validate the stage belongs to the same project.
+- Issue transitions use `OPEN`, `ANALYZING`, `RESOLVING`, `VERIFYING`, and `CLOSED` to preserve cause analysis, countermeasure, verification, and final closure.
+- Engineers may advance issues through verification; project managers or after-sales supervisors close issues; only after-sales supervisors may reopen closed issues with a reason.
+- MVP attachment types are limited to photos, PDF, and Excel.

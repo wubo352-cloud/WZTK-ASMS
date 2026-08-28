@@ -36,7 +36,8 @@ Chinese display names are review labels only. Persisted code values remain upper
 | `ReportWorkType`    | `SUPPORT`                | 支援            |
 | `ReportWorkType`    | `OTHER`                  | 其他            |
 | `IssueStatus`       | `OPEN`                   | 待处理          |
-| `IssueStatus`       | `IN_PROGRESS`            | 处理中          |
+| `IssueStatus`       | `ANALYZING`              | 原因分析中      |
+| `IssueStatus`       | `RESOLVING`              | 改善处理中      |
 | `IssueStatus`       | `VERIFYING`              | 待验证          |
 | `IssueStatus`       | `CLOSED`                 | 已关闭          |
 | `IssueCategory`     | `MECHANICAL`             | 机械            |
@@ -48,7 +49,6 @@ Chinese display names are review labels only. Persisted code values remain upper
 | `AttachmentType`    | `PHOTO`                  | 照片            |
 | `AttachmentType`    | `PDF`                    | PDF             |
 | `AttachmentType`    | `EXCEL`                  | Excel           |
-| `AttachmentType`    | `OTHER`                  | 其他            |
 | `AuditAction`       | `LOGIN`                  | 登录            |
 | `AuditAction`       | `LOGOUT`                 | 退出            |
 | `AuditAction`       | `CREATE`                 | 创建            |
