@@ -1,0 +1,1251 @@
+openapi: 3.1.0
+info:
+  title: WZTK-ASMS MVP API Contract
+  version: 0.1.0
+  summary: P1 review contract for the first MVP API surface.
+  description: >
+    This document defines request and response shapes only. It does not imply
+    runtime NestJS implementation in P1.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Auth
+  - name: Users
+  - name: Projects
+  - name: DailyReports
+  - name: Issues
+  - name: Dashboard
+paths:
+  /auth/login:
+    post:
+      tags:
+        - Auth
+      security: []
+      summary: Login with employee number or login name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login succeeded. Refresh token is set by secure cookie in production.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '423':
+          $ref: '#/components/responses/Locked'
+  /auth/refresh:
+    post:
+      tags:
+        - Auth
+      security: []
+      summary: Rotate a refresh token cookie and issue a new access token.
+      responses:
+        '200':
+          description: Token refreshed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefreshResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/logout:
+    post:
+      tags:
+        - Auth
+      summary: Revoke the current session.
+      responses:
+        '204':
+          description: Session revoked.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /users/me:
+    get:
+      tags:
+        - Users
+      summary: Read the current authenticated user and role.
+      responses:
+        '200':
+          description: Current user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /projects:
+    get:
+      tags:
+        - Projects
+      summary: List projects visible to the current user.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ProjectStatus'
+        - name: risk_level
+          in: query
+          schema:
+            $ref: '#/components/schemas/RiskLevel'
+        - name: customer_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Project page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - Projects
+      summary: Create a project.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProjectRequest'
+      responses:
+        '201':
+          description: Project created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{id}:
+    get:
+      tags:
+        - Projects
+      summary: Read one project.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Project detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+        - Projects
+      summary: Update project metadata, status, or risk level.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProjectRequest'
+      responses:
+        '200':
+          description: Project updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{id}/members:
+    get:
+      tags:
+        - Projects
+      summary: List project members.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Project members.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMembersResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /daily-reports:
+    get:
+      tags:
+        - DailyReports
+      summary: List daily reports visible to the current user.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: project_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: stage_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: author_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: report_date
+          in: query
+          description: Business date in Asia/Shanghai.
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Daily report page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyReportListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - DailyReports
+      summary: Submit a daily report.
+      description: >
+        Multiple reports are allowed for the same engineer, project, and business
+        date. `stage_id` is required and must belong to the same `project_id`.
+        `client_request_id` makes weak-network retries idempotent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDailyReportRequest'
+      responses:
+        '201':
+          description: Daily report created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyReportResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /daily-reports/{id}:
+    get:
+      tags:
+        - DailyReports
+      summary: Read one daily report.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Daily report detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyReportResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /issues:
+    get:
+      tags:
+        - Issues
+      summary: List issues visible to the current user.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: project_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/IssueStatus'
+        - name: owner_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Issue page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - Issues
+      summary: Create an issue.
+      description: >
+        Engineers may create issues only within their authorized project scope.
+        The server records `creator_id` from the authenticated user and uses
+        `client_request_id` for retry idempotency.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIssueRequest'
+      responses:
+        '201':
+          description: Issue created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /issues/{id}:
+    get:
+      tags:
+        - Issues
+      summary: Read one issue.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Issue detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /issues/{id}/transitions:
+    post:
+      tags:
+        - Issues
+      summary: Move an issue through an allowed state transition.
+      description: >
+        The status lifecycle is OPEN -> ANALYZING -> RESOLVING -> VERIFYING ->
+        CLOSED. Engineers may advance issues through VERIFYING. Project managers
+        or after-sales supervisors perform final closure. Only after-sales
+        supervisors may reopen a CLOSED issue, and a reason is required.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueTransitionRequest'
+      responses:
+        '200':
+          description: Issue transitioned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /issues/{id}/logs:
+    post:
+      tags:
+        - Issues
+      summary: Append an issue log entry.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIssueLogRequest'
+      responses:
+        '201':
+          description: Issue log appended.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueLogResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dashboard/summary:
+    get:
+      tags:
+        - Dashboard
+      summary: Read Dashboard aggregate metrics for authorized project scope.
+      parameters:
+        - name: business_date
+          in: query
+          description: Optional Asia/Shanghai business date. Defaults to today.
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Dashboard summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardSummaryResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+  responses:
+    ValidationError:
+      description: Request validation failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Missing, expired, or invalid credentials.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Role or project data scope does not allow the action.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found or not visible in current scope.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Version conflict, duplicate idempotency key, or invalid state transition.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Locked:
+      description: User account is locked.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ApiMeta:
+      type: object
+      required:
+        - request_id
+      properties:
+        request_id:
+          type: string
+    PageMeta:
+      allOf:
+        - $ref: '#/components/schemas/ApiMeta'
+        - type: object
+          required:
+            - page
+            - page_size
+            - total
+          properties:
+            page:
+              type: integer
+            page_size:
+              type: integer
+            total:
+              type: integer
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - meta
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              examples:
+                - VALIDATION_ERROR
+                - UNAUTHORIZED
+                - FORBIDDEN
+                - NOT_FOUND
+                - VERSION_CONFLICT
+            message:
+              type: string
+            fields:
+              type: array
+              items:
+                type: object
+                required:
+                  - field
+                  - message
+                properties:
+                  field:
+                    type: string
+                  message:
+                    type: string
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    RoleCode:
+      type: string
+      enum:
+        - SYSTEM_ADMIN
+        - EXECUTIVE_VIEWER
+        - AFTER_SALES_SUPERVISOR
+        - PROJECT_MANAGER
+        - ENGINEER
+    UserStatus:
+      type: string
+      enum:
+        - ACTIVE
+        - DISABLED
+        - LOCKED
+    ProjectStatus:
+      type: string
+      enum:
+        - NORMAL
+        - RISK
+        - ABNORMAL
+        - COMPLETED
+        - ARCHIVED
+    RiskLevel:
+      type: string
+      enum:
+        - NONE
+        - LOW
+        - MEDIUM
+        - HIGH
+        - CRITICAL
+    ProjectMemberRole:
+      type: string
+      enum:
+        - PROJECT_MANAGER
+        - ENGINEER
+        - OBSERVER
+    ReportWorkType:
+      type: string
+      enum:
+        - ONSITE
+        - REMOTE
+        - TRAVEL
+        - SUPPORT
+        - OTHER
+    IssueStatus:
+      type: string
+      enum:
+        - OPEN
+        - ANALYZING
+        - RESOLVING
+        - VERIFYING
+        - CLOSED
+    AttachmentType:
+      type: string
+      enum:
+        - PHOTO
+        - PDF
+        - EXCEL
+    IssueCategory:
+      type: string
+      enum:
+        - MECHANICAL
+        - ELECTRICAL
+        - SOFTWARE
+        - PROCESS
+        - QUALITY
+        - OTHER
+    AuditAction:
+      type: string
+      enum:
+        - LOGIN
+        - LOGOUT
+        - CREATE
+        - UPDATE
+        - DELETE
+        - SUBMIT
+        - TRANSITION
+        - CLOSE
+        - REOPEN
+        - UPLOAD
+        - DOWNLOAD
+        - ACCESS_DENIED
+    LoginRequest:
+      type: object
+      required:
+        - login_name
+        - password
+      properties:
+        login_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+    AccessToken:
+      type: object
+      required:
+        - access_token
+        - expires_in
+      properties:
+        access_token:
+          type: string
+        expires_in:
+          type: integer
+          description: Seconds until expiration.
+    UserSummary:
+      type: object
+      required:
+        - id
+        - employee_no
+        - login_name
+        - display_name
+        - role_code
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        employee_no:
+          type: string
+        login_name:
+          type: string
+        display_name:
+          type: string
+        role_code:
+          $ref: '#/components/schemas/RoleCode'
+        status:
+          $ref: '#/components/schemas/UserStatus'
+    LoginResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          allOf:
+            - $ref: '#/components/schemas/AccessToken'
+            - type: object
+              required:
+                - user
+              properties:
+                user:
+                  $ref: '#/components/schemas/UserSummary'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    RefreshResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/AccessToken'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    CurrentUserResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/UserSummary'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    Project:
+      type: object
+      required:
+        - id
+        - project_no
+        - customer_id
+        - manager_id
+        - name
+        - status
+        - risk_level
+        - version
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_no:
+          type: string
+        customer_id:
+          type: string
+          format: uuid
+        manager_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/ProjectStatus'
+        risk_level:
+          $ref: '#/components/schemas/RiskLevel'
+        planned_start_on:
+          type: string
+          format: date
+        planned_end_on:
+          type: string
+          format: date
+        actual_start_on:
+          type: string
+          format: date
+        actual_end_on:
+          type: string
+          format: date
+        version:
+          type: integer
+    CreateProjectRequest:
+      type: object
+      required:
+        - project_no
+        - customer_id
+        - manager_id
+        - name
+      properties:
+        project_no:
+          type: string
+        customer_id:
+          type: string
+          format: uuid
+        manager_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        planned_start_on:
+          type: string
+          format: date
+        planned_end_on:
+          type: string
+          format: date
+    UpdateProjectRequest:
+      type: object
+      required:
+        - version
+      properties:
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/ProjectStatus'
+        risk_level:
+          $ref: '#/components/schemas/RiskLevel'
+        planned_end_on:
+          type: string
+          format: date
+        version:
+          type: integer
+    ProjectResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/Project'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    ProjectListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Project'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    ProjectMember:
+      type: object
+      required:
+        - id
+        - project_id
+        - user_id
+        - display_name
+        - member_role
+        - joined_on
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        member_role:
+          $ref: '#/components/schemas/ProjectMemberRole'
+        joined_on:
+          type: string
+          format: date
+        left_on:
+          type: string
+          format: date
+    ProjectMembersResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectMember'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    DailyReport:
+      type: object
+      required:
+        - id
+        - project_id
+        - stage_id
+        - author_id
+        - report_date
+        - work_type
+        - content
+        - problem_flag
+        - tomorrow_plan
+        - submitted_at
+        - version
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        stage_id:
+          type: string
+          format: uuid
+          description: Must belong to the same project as `project_id`.
+        author_id:
+          type: string
+          format: uuid
+        report_date:
+          type: string
+          format: date
+          description: Business date in Asia/Shanghai.
+        work_type:
+          $ref: '#/components/schemas/ReportWorkType'
+        content:
+          type: string
+        progress_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+        problem_flag:
+          type: boolean
+        customer_feedback:
+          type: string
+        tomorrow_plan:
+          type: string
+        submitted_at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    CreateDailyReportRequest:
+      type: object
+      required:
+        - project_id
+        - stage_id
+        - report_date
+        - work_type
+        - content
+        - problem_flag
+        - tomorrow_plan
+        - client_request_id
+      properties:
+        project_id:
+          type: string
+          format: uuid
+        stage_id:
+          type: string
+          format: uuid
+          description: Must belong to the same project as `project_id`.
+        report_date:
+          type: string
+          format: date
+        work_type:
+          $ref: '#/components/schemas/ReportWorkType'
+        content:
+          type: string
+        progress_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+        problem_flag:
+          type: boolean
+        customer_feedback:
+          type: string
+        tomorrow_plan:
+          type: string
+        client_request_id:
+          type: string
+          maxLength: 80
+    DailyReportResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/DailyReport'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    DailyReportListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/DailyReport'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    Issue:
+      type: object
+      required:
+        - id
+        - issue_no
+        - project_id
+        - creator_id
+        - title
+        - description
+        - status
+        - category
+        - risk_level
+        - version
+      properties:
+        id:
+          type: string
+          format: uuid
+        issue_no:
+          type: string
+        project_id:
+          type: string
+          format: uuid
+        creator_id:
+          type: string
+          format: uuid
+          description: Authenticated user who originally created the issue.
+        owner_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          $ref: '#/components/schemas/IssueStatus'
+        category:
+          $ref: '#/components/schemas/IssueCategory'
+        risk_level:
+          $ref: '#/components/schemas/RiskLevel'
+        due_on:
+          type: string
+          format: date
+        root_cause:
+          type: string
+          description: Cause analysis captured during ANALYZING or later.
+        solution:
+          type: string
+          description: Improvement or countermeasure captured during RESOLVING or later.
+        verification_result:
+          type: string
+          description: Validation evidence captured before or during VERIFYING.
+        closed_at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    CreateIssueRequest:
+      type: object
+      required:
+        - project_id
+        - title
+        - description
+        - category
+        - client_request_id
+      properties:
+        project_id:
+          type: string
+          format: uuid
+        owner_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        category:
+          $ref: '#/components/schemas/IssueCategory'
+        risk_level:
+          $ref: '#/components/schemas/RiskLevel'
+        due_on:
+          type: string
+          format: date
+        root_cause:
+          type: string
+        solution:
+          type: string
+        verification_result:
+          type: string
+        client_request_id:
+          type: string
+          maxLength: 80
+    IssueTransitionRequest:
+      type: object
+      required:
+        - to_status
+        - version
+      properties:
+        to_status:
+          $ref: '#/components/schemas/IssueStatus'
+        root_cause:
+          type: string
+          description: Required by runtime rules when moving through analysis if not already present.
+        solution:
+          type: string
+          description: Required by runtime rules when moving through resolution if not already present.
+        verification_result:
+          type: string
+          description: Required by runtime rules before final closure if not already present.
+        reopen_reason:
+          type: string
+          description: Required when an after-sales supervisor reopens a closed issue.
+        comment:
+          type: string
+        version:
+          type: integer
+    CreateIssueLogRequest:
+      type: object
+      required:
+        - action
+        - comment
+      properties:
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        comment:
+          type: string
+    IssueLog:
+      type: object
+      required:
+        - id
+        - issue_id
+        - actor_id
+        - action
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        issue_id:
+          type: string
+          format: uuid
+        actor_id:
+          type: string
+          format: uuid
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        from_status:
+          $ref: '#/components/schemas/IssueStatus'
+        to_status:
+          $ref: '#/components/schemas/IssueStatus'
+        comment:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    IssueResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/Issue'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    IssueListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Issue'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    IssueLogResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/IssueLog'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    DashboardSummary:
+      type: object
+      required:
+        - business_date
+        - timezone
+        - project_total
+        - normal_project_total
+        - risk_project_total
+        - abnormal_project_total
+        - today_report_total
+        - open_issue_total
+        - overdue_task_total
+        - risk_projects
+      properties:
+        business_date:
+          type: string
+          format: date
+        timezone:
+          type: string
+          const: Asia/Shanghai
+        project_total:
+          type: integer
+        normal_project_total:
+          type: integer
+        risk_project_total:
+          type: integer
+        abnormal_project_total:
+          type: integer
+        today_report_total:
+          type: integer
+        open_issue_total:
+          type: integer
+        overdue_task_total:
+          type: integer
+        risk_projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/Project'
+    DashboardSummaryResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/DashboardSummary'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
