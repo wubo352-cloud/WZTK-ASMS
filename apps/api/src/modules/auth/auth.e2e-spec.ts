@@ -1,0 +1,325 @@
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import type { UserSummary } from '@wztk/contracts';
+import request from 'supertest';
+
+import { AppModule } from '../../app.module';
+import { DatabaseService } from '../../infrastructure/database/database.service';
+import { AUTH_USER_REPOSITORY } from './auth.constants';
+import { parseCookieHeader } from './cookie-utils';
+import { PasswordHasher } from './crypto/password-hasher.service';
+import type { AuthUserRepository } from './repositories/auth-user.repository';
+import type {
+  AuthSessionRecord,
+  AuthUserRecord,
+  CreateSessionInput,
+} from './auth.types';
+
+class InMemoryAuthUserRepository implements AuthUserRepository {
+  readonly users = new Map<string, AuthUserRecord>();
+  readonly sessions = new Map<string, AuthSessionRecord>();
+  private sessionSequence = 0;
+
+  async findCredentialByLoginNameOrEmployeeNo(
+    loginNameOrEmployeeNo: string,
+  ): Promise<AuthUserRecord | null> {
+    return (
+      [...this.users.values()].find(
+        (user) =>
+          user.login_name === loginNameOrEmployeeNo ||
+          user.employee_no === loginNameOrEmployeeNo,
+      ) ?? null
+    );
+  }
+
+  async findCurrentUserById(userId: string): Promise<AuthUserRecord | null> {
+    return this.users.get(userId) ?? null;
+  }
+
+  async updateLastLogin(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  async createSession(input: CreateSessionInput): Promise<AuthSessionRecord> {
+    const user = this.users.get(input.userId);
+
+    if (!user) {
+      throw new Error('test user missing');
+    }
+
+    const session: AuthSessionRecord = {
+      id: `session-${++this.sessionSequence}`,
+      user_id: input.userId,
+      refresh_token_hash: input.refreshTokenHash,
+      expires_at: input.expiresAt,
+      revoked_at: null,
+      user,
+    };
+
+    this.sessions.set(session.id, session);
+    return session;
+  }
+
+  async findSessionByRefreshTokenHash(
+    refreshTokenHash: string,
+  ): Promise<AuthSessionRecord | null> {
+    return (
+      [...this.sessions.values()].find(
+        (session) => session.refresh_token_hash === refreshTokenHash,
+      ) ?? null
+    );
+  }
+
+  async revokeSession(sessionId: string, revokedAt: Date): Promise<void> {
+    const session = this.sessions.get(sessionId);
+
+    if (session) {
+      this.sessions.set(sessionId, {
+        ...session,
+        revoked_at: revokedAt,
+      });
+    }
+  }
+}
+
+describe('Auth runtime endpoints', () => {
+  let app: INestApplication;
+  let repository: InMemoryAuthUserRepository;
+  let passwordHasher: PasswordHasher;
+
+  beforeEach(async () => {
+    repository = new InMemoryAuthUserRepository();
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(DatabaseService)
+      .useValue({
+        $connect: jest.fn(),
+        $disconnect: jest.fn(),
+      })
+      .overrideProvider(AUTH_USER_REPOSITORY)
+      .useValue(repository)
+      .compile();
+
+    passwordHasher = moduleRef.get(PasswordHasher);
+    await seedUsers(repository, passwordHasher);
+
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    await app.init();
+  });
+
+  afterEach(async () => {
+    if (app) {
+      await app.close();
+    }
+  });
+
+  it('logs in with login_name, sets HttpOnly refresh cookie, and stores only a hash', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: 'eng.wang',
+        password: 'CorrectHorseBattery1!',
+      })
+      .expect(200);
+
+    expect(response.body.data.access_token).toEqual(expect.any(String));
+    expect(response.body.data.expires_in).toBe(900);
+    expect(response.body.data.user).toEqual<UserSummary>({
+      id: 'user-active',
+      employee_no: 'E1001',
+      login_name: 'eng.wang',
+      display_name: '王工程师',
+      role_code: 'ENGINEER',
+      status: 'ACTIVE',
+    });
+    expect(response.body.meta.request_id).toEqual(expect.any(String));
+
+    const cookieHeader = response.headers['set-cookie'][0] as string;
+    expect(cookieHeader).toContain('HttpOnly');
+    expect(cookieHeader).toContain('SameSite=Lax');
+
+    const rawRefreshToken = parseCookieHeader(cookieHeader).wztk_refresh_token;
+    const savedSession = [...repository.sessions.values()][0];
+
+    expect(savedSession.refresh_token_hash).not.toBe(rawRefreshToken);
+    expect(savedSession.refresh_token_hash).toHaveLength(64);
+  });
+
+  it('rejects invalid password with a generic unauthorized error', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: 'eng.wang',
+        password: 'WrongHorseBattery1!',
+      })
+      .expect(401);
+
+    expect(response.body).toMatchObject({
+      error: {
+        code: 'UNAUTHORIZED',
+        message: '用户名或密码错误',
+      },
+      meta: {
+        request_id: expect.any(String),
+      },
+    });
+  });
+
+  it('rejects locked users', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: 'locked.user',
+        password: 'CorrectHorseBattery1!',
+      })
+      .expect(423);
+
+    expect(response.body.error.code).toBe('ACCOUNT_LOCKED');
+  });
+
+  it('rejects disabled users', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: 'disabled.user',
+        password: 'CorrectHorseBattery1!',
+      })
+      .expect(401);
+
+    expect(response.body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('rejects users/me without a bearer token', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/users/me')
+      .expect(401);
+
+    expect(response.body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('returns users/me for a valid access token and reloads current user state', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: 'E1001',
+        password: 'CorrectHorseBattery1!',
+      })
+      .expect(200);
+
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${login.body.data.access_token}`)
+      .expect(200);
+
+    expect(response.body.data).toEqual(login.body.data.user);
+  });
+
+  it('rotates refresh tokens and revokes the old session', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: 'eng.wang',
+        password: 'CorrectHorseBattery1!',
+      })
+      .expect(200);
+
+    const firstCookie = login.headers['set-cookie'][0] as string;
+    const firstSession = [...repository.sessions.values()][0];
+
+    const refresh = await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', firstCookie)
+      .expect(200);
+
+    expect(refresh.body.data.access_token).toEqual(expect.any(String));
+    expect(repository.sessions.get(firstSession.id)?.revoked_at).toBeInstanceOf(
+      Date,
+    );
+    expect(repository.sessions.size).toBe(2);
+  });
+
+  it('revokes a session on logout and clears the refresh cookie', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: 'eng.wang',
+        password: 'CorrectHorseBattery1!',
+      })
+      .expect(200);
+
+    const firstCookie = login.headers['set-cookie'][0] as string;
+    const firstSession = [...repository.sessions.values()][0];
+
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/logout')
+      .set('Cookie', firstCookie)
+      .expect(204);
+
+    expect(repository.sessions.get(firstSession.id)?.revoked_at).toBeInstanceOf(
+      Date,
+    );
+    expect(response.headers['set-cookie'][0]).toContain('Max-Age=0');
+  });
+
+  it('does not allow phone number as a login credential', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: '13900000000',
+        password: 'CorrectHorseBattery1!',
+      })
+      .expect(401);
+
+    expect(response.body.error.message).toBe('用户名或密码错误');
+  });
+});
+
+async function seedUsers(
+  repository: InMemoryAuthUserRepository,
+  passwordHasher: PasswordHasher,
+): Promise<void> {
+  const passwordHash = await passwordHasher.hashPassword(
+    'CorrectHorseBattery1!',
+  );
+
+  repository.users.set('user-active', {
+    id: 'user-active',
+    employee_no: 'E1001',
+    login_name: 'eng.wang',
+    display_name: '王工程师',
+    phone: '13900000000',
+    password_hash: passwordHash,
+    status: 'ACTIVE',
+    deleted_at: null,
+    role: {
+      code: 'ENGINEER',
+    },
+  } as AuthUserRecord);
+  repository.users.set('user-locked', {
+    id: 'user-locked',
+    employee_no: 'E1002',
+    login_name: 'locked.user',
+    display_name: '锁定用户',
+    password_hash: passwordHash,
+    status: 'LOCKED',
+    deleted_at: null,
+    role: {
+      code: 'ENGINEER',
+    },
+  });
+  repository.users.set('user-disabled', {
+    id: 'user-disabled',
+    employee_no: 'E1003',
+    login_name: 'disabled.user',
+    display_name: '禁用用户',
+    password_hash: passwordHash,
+    status: 'DISABLED',
+    deleted_at: null,
+    role: {
+      code: 'ENGINEER',
+    },
+  });
+}

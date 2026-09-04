@@ -1,0 +1,153 @@
+import { Injectable } from '@nestjs/common';
+import type { RoleCode, UserStatus } from '@wztk/contracts';
+
+import { DatabaseService } from '../../../infrastructure/database/database.service';
+import type {
+  AuthSessionRecord,
+  AuthUserRecord,
+  CreateSessionInput,
+} from '../auth.types';
+import type { AuthUserRepository } from './auth-user.repository';
+
+const userSelect = {
+  id: true,
+  employee_no: true,
+  login_name: true,
+  display_name: true,
+  password_hash: true,
+  status: true,
+  deleted_at: true,
+  role: {
+    select: {
+      code: true,
+    },
+  },
+} as const;
+
+interface PrismaAuthUserSelected {
+  readonly id: string;
+  readonly employee_no: string;
+  readonly login_name: string;
+  readonly display_name: string;
+  readonly password_hash: string;
+  readonly status: string;
+  readonly deleted_at: Date | null;
+  readonly role: {
+    readonly code: string;
+  };
+}
+
+@Injectable()
+export class PrismaAuthUserRepository implements AuthUserRepository {
+  constructor(private readonly database: DatabaseService) {}
+
+  async findCredentialByLoginNameOrEmployeeNo(
+    loginNameOrEmployeeNo: string,
+  ): Promise<AuthUserRecord | null> {
+    const user = await this.database.user.findFirst({
+      where: {
+        OR: [
+          { login_name: loginNameOrEmployeeNo },
+          { employee_no: loginNameOrEmployeeNo },
+        ],
+      },
+      select: userSelect,
+    });
+
+    return user ? this.toUserRecord(user) : null;
+  }
+
+  async findCurrentUserById(userId: string): Promise<AuthUserRecord | null> {
+    const user = await this.database.user.findUnique({
+      where: { id: userId },
+      select: userSelect,
+    });
+
+    return user ? this.toUserRecord(user) : null;
+  }
+
+  async updateLastLogin(userId: string, loggedInAt: Date): Promise<void> {
+    await this.database.user.update({
+      where: { id: userId },
+      data: {
+        last_login_at: loggedInAt,
+      },
+    });
+  }
+
+  async createSession(input: CreateSessionInput): Promise<AuthSessionRecord> {
+    const session = await this.database.userSession.create({
+      data: {
+        user_id: input.userId,
+        refresh_token_hash: input.refreshTokenHash,
+        expires_at: input.expiresAt,
+        user_agent: input.userAgent,
+        ip_hash: input.ipHash,
+      },
+      include: {
+        user: {
+          select: userSelect,
+        },
+      },
+    });
+
+    return this.toSessionRecord(session);
+  }
+
+  async findSessionByRefreshTokenHash(
+    refreshTokenHash: string,
+  ): Promise<AuthSessionRecord | null> {
+    const session = await this.database.userSession.findUnique({
+      where: { refresh_token_hash: refreshTokenHash },
+      include: {
+        user: {
+          select: userSelect,
+        },
+      },
+    });
+
+    return session ? this.toSessionRecord(session) : null;
+  }
+
+  async revokeSession(sessionId: string, revokedAt: Date): Promise<void> {
+    await this.database.userSession.update({
+      where: { id: sessionId },
+      data: {
+        revoked_at: revokedAt,
+      },
+    });
+  }
+
+  private toUserRecord(user: PrismaAuthUserSelected): AuthUserRecord {
+    return {
+      id: user.id,
+      employee_no: user.employee_no,
+      login_name: user.login_name,
+      display_name: user.display_name,
+      password_hash: user.password_hash,
+      status: user.status as UserStatus,
+      deleted_at: user.deleted_at,
+      role: {
+        code: user.role.code as RoleCode,
+      },
+    };
+  }
+
+  private toSessionRecord(session: {
+    readonly id: string;
+    readonly user_id: string;
+    readonly refresh_token_hash: string;
+    readonly expires_at: Date;
+    readonly revoked_at: Date | null;
+    readonly user: PrismaAuthUserSelected;
+  }): AuthSessionRecord {
+    return {
+      id: session.id,
+      user_id: session.user_id,
+      refresh_token_hash: session.refresh_token_hash,
+      expires_at: session.expires_at,
+      revoked_at: session.revoked_at,
+      user: this.toUserRecord(session.user),
+    };
+  }
+}

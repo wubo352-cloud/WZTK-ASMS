@@ -2,6 +2,10 @@ datasource db {
   provider = "mysql"
 }
 
+generator client {
+  provider = "prisma-client-js"
+}
+
 enum RoleCode {
   SYSTEM_ADMIN
   EXECUTIVE_VIEWER

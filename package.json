@@ -12,20 +12,23 @@
     "apps/*"
   ],
   "overrides": {
-    "deepmerge-ts": "8.0.2"
+    "deepmerge-ts": "8.0.2",
+    "mysql2": "3.24.3",
+    "qs": "6.16.0"
   },
   "scripts": {
     "dev": "concurrently -n api,web -c blue,green \"npm run dev --workspace @wztk/api\" \"npm run dev --workspace @wztk/web\"",
     "dev:api": "npm run dev --workspace @wztk/api",
     "dev:web": "npm run dev --workspace @wztk/web",
     "dev:web:lan": "npm run dev:lan --workspace @wztk/web",
-    "build": "npm run build --workspace @wztk/contracts && npm run build --workspace @wztk/api && npm run build --workspace @wztk/web",
+    "build": "npm run prisma:generate && npm run build --workspace @wztk/contracts && npm run build --workspace @wztk/api && npm run build --workspace @wztk/web",
     "lint": "eslint .",
-    "type-check": "npm run type-check --workspace @wztk/contracts && npm run type-check --workspace @wztk/api && npm run type-check --workspace @wztk/web",
-    "test": "npm run test --workspace @wztk/api && npm run test --workspace @wztk/web",
+    "type-check": "npm run prisma:generate && npm run type-check --workspace @wztk/contracts && npm run type-check --workspace @wztk/api && npm run type-check --workspace @wztk/web",
+    "test": "npm run prisma:generate && npm run test --workspace @wztk/api && npm run test --workspace @wztk/web",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prisma:validate": "prisma validate"
+    "prisma:validate": "prisma validate",
+    "prisma:generate": "prisma generate"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
