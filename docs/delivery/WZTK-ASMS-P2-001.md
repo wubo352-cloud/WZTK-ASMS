@@ -2,9 +2,13 @@
 
 Date: 2026-09-04
 
+R1 correction date: 2026-09-07
+
 Branch: `feature/p2-auth-runtime-foundation`
 
 Base commit: `3416daeb0bd2437cfd8bf91c367d3c4daf815d84`
+
+R1 previous head: `354d4757a38decc803ec407f8d48f4b5be3ed160`
 
 ## Implemented Scope
 
@@ -34,6 +38,9 @@ Base commit: `3416daeb0bd2437cfd8bf91c367d3c4daf815d84`
 - `GET /api/v1/users/me` reloads the user and role server-side and rejects
   deleted, disabled, or locked users even if an access token is structurally
   valid.
+- R1 correction: `POST /api/v1/auth/refresh` also rejects a session whose
+  linked user is soft-deleted before issuing a replacement access token or
+  creating a rotated refresh session.
 
 ## Test Strategy
 
@@ -41,6 +48,11 @@ The automated P2 auth tests use an in-memory auth repository and mock the
 database lifecycle. This avoids requiring a local MySQL service while still
 exercising the NestJS HTTP endpoints, guards, cookies, token issuance, refresh
 rotation, and session revocation.
+
+R1 adds a regression test proving an otherwise valid, unrevoked, unexpired
+refresh session is rejected after the linked user is soft-deleted, and that the
+rejection does not revoke/rotate the old session or create a replacement
+session.
 
 MySQL-backed integration tests are deferred because this task explicitly forbids
 installing Docker/MySQL/system software and does not authorize CI database
@@ -57,4 +69,5 @@ service changes.
 
 ## Verification
 
-Final command results are recorded in the Draft PR body.
+Final command results, including the R1 correction checks, are recorded in the
+Draft PR body.

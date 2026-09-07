@@ -63,11 +63,52 @@ class InMemoryAuthUserRepository implements AuthUserRepository {
   async findSessionByRefreshTokenHash(
     refreshTokenHash: string,
   ): Promise<AuthSessionRecord | null> {
-    return (
+    const session =
       [...this.sessions.values()].find(
-        (session) => session.refresh_token_hash === refreshTokenHash,
-      ) ?? null
-    );
+        (storedSession) =>
+          storedSession.refresh_token_hash === refreshTokenHash,
+      ) ?? null;
+
+    if (!session) {
+      return null;
+    }
+
+    const user = this.users.get(session.user_id);
+
+    return user
+      ? {
+          ...session,
+          user,
+        }
+      : null;
+  }
+
+  activeSessionCount(): number {
+    return [...this.sessions.values()].filter((session) => !session.revoked_at)
+      .length;
+  }
+
+  firstSession(): AuthSessionRecord {
+    const session = [...this.sessions.values()][0];
+
+    if (!session) {
+      throw new Error('test session missing');
+    }
+
+    return session;
+  }
+
+  softDeleteUser(userId: string, deletedAt: Date): void {
+    const user = this.users.get(userId);
+
+    if (!user) {
+      throw new Error('test user missing');
+    }
+
+    this.users.set(userId, {
+      ...user,
+      deleted_at: deletedAt,
+    });
   }
 
   async revokeSession(sessionId: string, revokedAt: Date): Promise<void> {
@@ -239,6 +280,39 @@ describe('Auth runtime endpoints', () => {
       Date,
     );
     expect(repository.sessions.size).toBe(2);
+  });
+
+  it('rejects refresh for a soft-deleted user without rotating the session', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: 'eng.wang',
+        password: 'CorrectHorseBattery1!',
+      })
+      .expect(200);
+
+    const firstCookie = login.headers['set-cookie'][0] as string;
+    const firstSession = repository.firstSession();
+
+    repository.softDeleteUser('user-active', new Date('2026-09-07T00:00:00Z'));
+
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', firstCookie)
+      .expect(401);
+
+    expect(response.body).toMatchObject({
+      error: {
+        code: 'UNAUTHORIZED',
+        message: '用户名或密码错误',
+      },
+      meta: {
+        request_id: expect.any(String),
+      },
+    });
+    expect(repository.sessions.size).toBe(1);
+    expect(repository.activeSessionCount()).toBe(1);
+    expect(repository.sessions.get(firstSession.id)?.revoked_at).toBeNull();
   });
 
   it('revokes a session on logout and clears the refresh cookie', async () => {

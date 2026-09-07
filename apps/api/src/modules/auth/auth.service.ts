@@ -106,6 +106,10 @@ export class AuthService {
     const now = new Date();
 
     this.assertSessionCanRefresh(session, now);
+    if (session.user.deleted_at) {
+      throw this.invalidCredentials();
+    }
+
     await this.assertUserCanAuthenticate(session.user);
 
     const nextRefreshToken = this.refreshTokens.issue(now);
