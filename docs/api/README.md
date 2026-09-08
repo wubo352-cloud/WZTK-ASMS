@@ -2,7 +2,9 @@
 
 The P1 API contract is published as OpenAPI 3.1 in [openapi.yaml](./openapi.yaml).
 
-This is a review artifact only. P1 does not implement NestJS controllers, services, guards, repositories, runtime Prisma access, or frontend API clients.
+P1 published this as a review contract only. P2 starts runtime implementation
+for authentication and `GET /users/me`; project, daily-report, issue, dashboard,
+attachment, and frontend API clients remain future-task scope.
 
 Contract rules:
 
@@ -11,6 +13,11 @@ Contract rules:
 - Business dates use `YYYY-MM-DD` and the `Asia/Shanghai` business-day rule.
 - Lists use `page`, `page_size`, `total`, and `request_id` metadata.
 - Error responses use the stable `{ error, meta }` body.
+- Auth success responses use `{ data, meta }`; auth failures use
+  `{ error, meta }` with `request_id`.
+- Login uses the `login_name` request field. The value may match
+  `users.login_name` or `users.employee_no`; `users.phone` is contact data and
+  not a credential.
 - Writes use server-side authorization, project data-scope checks, state checks, and optimistic concurrency where applicable.
 - Create endpoints for reports and issues use `client_request_id` for retry idempotency.
 - Daily-report creation requires `stage_id`; the server must validate the stage belongs to the same project.

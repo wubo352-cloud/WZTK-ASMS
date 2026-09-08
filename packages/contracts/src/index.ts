@@ -90,6 +90,26 @@ export interface UserSummary {
   readonly status: UserStatus;
 }
 
+export interface LoginRequest {
+  readonly login_name: string;
+  readonly password: string;
+}
+
+export interface AccessTokenPayload {
+  readonly access_token: string;
+  readonly expires_in: number;
+}
+
+export interface LoginResponseData extends AccessTokenPayload {
+  readonly user: UserSummary;
+}
+
+export type LoginResponse = ApiSuccess<LoginResponseData>;
+
+export type RefreshResponse = ApiSuccess<AccessTokenPayload>;
+
+export type CurrentUserResponse = ApiSuccess<UserSummary>;
+
 export interface ProjectSummary {
   readonly id: string;
   readonly project_no: string;

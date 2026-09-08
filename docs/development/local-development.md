@@ -13,7 +13,12 @@
 
 - `PORT`：API 端口，示例为 `3000`；
 - `CORS_ORIGIN`：允许的 Web 来源，示例为 `http://localhost:5173`；
-- `DATABASE_URL`：MySQL 连接 URL；Prisma 7.10.0 的根 `prisma.config.ts` 读取该值。Phase 0 不建立数据库连接，也没有 generator、业务模型或 Migration。
+- `DATABASE_URL`：MySQL 连接 URL；API 运行时必须提供该值；
+- `JWT_ACCESS_SECRET`：访问令牌签名密钥，至少 32 个字符；
+- `REFRESH_TOKEN_SECRET`：刷新令牌哈希密钥，至少 32 个字符，必须与访问令牌密钥不同；
+- `ACCESS_TOKEN_TTL_SECONDS`：访问令牌有效期，默认 `900` 秒；
+- `REFRESH_TOKEN_TTL_SECONDS`：刷新令牌有效期，默认 `604800` 秒；
+- `COOKIE_SECURE`：本地 HTTP 开发为 `false`；生产 HTTPS 必须为 `true`。
 
 `.env`、密钥、上传目录、依赖、构建产物和覆盖率输出均被 Git 忽略。
 
@@ -61,10 +66,24 @@ npm run type-check
 npm test
 npm run build
 npm run prisma:validate
+npm run prisma:generate
 git diff --check
 ```
 
-Prisma 7 使用根 `prisma.config.ts` 指向 `prisma/schema.prisma`，并将未来 Migration 路径固定为 `prisma/migrations`。Phase 0 不应创建该目录、Migration、generator、client 或数据库连接。
+Prisma 7 使用根 `prisma.config.ts` 指向 `prisma/schema.prisma`，并将 Migration 路径固定为 `prisma/migrations`。P2 开始生成 Prisma Client，输出位于 `node_modules/@prisma/client`，不提交生成产物。`prisma.config.ts` 在缺少 `.env` 时使用非秘密本地 MySQL 占位 URL，以保证 `npm ci` 后的 Prisma postinstall/generate 可运行；API 启动仍由 NestJS 配置校验强制要求真实 `DATABASE_URL`。
+
+## P2 Auth runtime
+
+P2 提供认证运行时基础：
+
+- `POST /api/v1/auth/login`：请求体包含 `login_name` 和 `password`。`login_name` 字段值可以匹配员工编号或登录名，不能匹配手机号；
+- `POST /api/v1/auth/refresh`：读取 HttpOnly refresh cookie，验证 `user_sessions.refresh_token_hash`，撤销旧 session 并创建新 session；
+- `POST /api/v1/auth/logout`：撤销当前 refresh session 并清除 cookie；
+- `GET /api/v1/users/me`：需要 Bearer access token，服务端重新加载用户、角色和状态。
+
+本地 `COOKIE_SECURE=false` 时 refresh cookie 使用 `HttpOnly + SameSite=Lax`。生产 HTTPS 应设置 `COOKIE_SECURE=true`，此时 cookie 使用 `HttpOnly + Secure + SameSite=Strict`。
+
+当前自动化测试通过 mocked repository 覆盖认证行为；MySQL-backed 集成测试留待后续任务授权。
 
 ## 可选 MySQL 8.4
 

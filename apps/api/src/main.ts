@@ -12,6 +12,7 @@ async function bootstrap(): Promise<void> {
   app.setGlobalPrefix('api/v1');
   app.enableCors({
     origin: config.getOrThrow<string>('CORS_ORIGIN'),
+    credentials: true,
   });
 
   await app.listen(config.getOrThrow<number>('PORT'));
