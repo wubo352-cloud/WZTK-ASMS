@@ -7,6 +7,7 @@ import { ApiErrorFilter } from './common/errors/api-error.filter';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { AuthorizationModule } from './modules/authorization/authorization.module';
 import { UsersModule } from './modules/users/users.module';
 
 @Module({
@@ -33,6 +34,7 @@ import { UsersModule } from './modules/users/users.module';
     }),
     HealthModule,
     AuthModule,
+    AuthorizationModule,
     UsersModule,
   ],
   providers: [

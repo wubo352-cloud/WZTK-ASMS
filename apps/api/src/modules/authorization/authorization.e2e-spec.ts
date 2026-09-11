@@ -1,0 +1,437 @@
+import {
+  Controller,
+  Get,
+  type INestApplication,
+  UseGuards,
+} from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import {
+  type PermissionCode,
+  type RoleCode,
+  type UserSummary,
+} from '@wztk/contracts';
+import type { NextFunction, Request, Response } from 'express';
+import request from 'supertest';
+
+import { ApiErrorFilter } from '../../common/errors/api-error.filter';
+import type { RequestWithContext } from '../../common/types/request-with-context';
+import { DatabaseService } from '../../infrastructure/database/database.service';
+import {
+  ALL_PERMISSION_CODES,
+  PermissionCodes,
+  PROJECT_SCOPE_REPOSITORY,
+} from './authorization.constants';
+import { AuthorizationModule } from './authorization.module';
+import { AuthorizationService } from './authorization.service';
+import { RequirePermission } from './decorators/require-permission.decorator';
+import { PermissionGuard } from './guards/permission.guard';
+import { ProjectDataScopeService } from './project-data-scope.service';
+import type { ProjectScopeRecord } from './project-data-scope.types';
+import type { ProjectScopeRepository } from './repositories/project-scope.repository';
+
+const AS_OF = new Date('2026-09-11T12:00:00.000Z');
+
+@Controller('authorization-test')
+class AuthorizationTestController {
+  @Get('system-admin')
+  @RequirePermission(PermissionCodes.SYSTEM_ADMIN)
+  @UseGuards(PermissionGuard)
+  protectedAction(): { readonly data: { readonly allowed: true } } {
+    return { data: { allowed: true } };
+  }
+}
+
+describe('Authorization runtime foundation', () => {
+  describe('role permission mapping', () => {
+    const authorization = new AuthorizationService();
+    const expectedPermissions: Readonly<
+      Record<RoleCode, readonly PermissionCode[]>
+    > = {
+      SYSTEM_ADMIN: ALL_PERMISSION_CODES,
+      EXECUTIVE_VIEWER: [
+        PermissionCodes.PROJECT_READ,
+        PermissionCodes.PROJECT_MEMBER_READ,
+        PermissionCodes.DAILY_REPORT_READ,
+        PermissionCodes.ISSUE_READ,
+        PermissionCodes.DASHBOARD_READ,
+      ],
+      AFTER_SALES_SUPERVISOR: ALL_PERMISSION_CODES.filter(
+        (permission) => permission !== PermissionCodes.SYSTEM_ADMIN,
+      ),
+      PROJECT_MANAGER: [
+        PermissionCodes.PROJECT_READ,
+        PermissionCodes.PROJECT_MANAGE,
+        PermissionCodes.PROJECT_MEMBER_READ,
+        PermissionCodes.PROJECT_MEMBER_MANAGE,
+        PermissionCodes.DAILY_REPORT_READ,
+        PermissionCodes.DAILY_REPORT_CREATE,
+        PermissionCodes.DAILY_REPORT_MANAGE,
+        PermissionCodes.ISSUE_READ,
+        PermissionCodes.ISSUE_CREATE,
+        PermissionCodes.ISSUE_TRANSITION,
+        PermissionCodes.ISSUE_CLOSE,
+      ],
+      ENGINEER: [
+        PermissionCodes.PROJECT_READ,
+        PermissionCodes.DAILY_REPORT_READ,
+        PermissionCodes.DAILY_REPORT_CREATE,
+        PermissionCodes.ISSUE_READ,
+        PermissionCodes.ISSUE_CREATE,
+        PermissionCodes.ISSUE_TRANSITION,
+      ],
+    };
+
+    it.each(Object.entries(expectedPermissions))(
+      'maps %s to its exact V1 permissions',
+      (role, permissions) => {
+        expect(authorization.permissionsForRole(role as RoleCode)).toEqual(
+          permissions,
+        );
+      },
+    );
+
+    it('returns a stable FORBIDDEN exception for denied permissions', () => {
+      expect(() =>
+        authorization.assertPermission(
+          'ENGINEER',
+          PermissionCodes.PROJECT_MANAGE,
+        ),
+      ).toThrow(
+        expect.objectContaining({
+          response: {
+            code: 'FORBIDDEN',
+            message: '无权执行该操作',
+          },
+          status: 403,
+        }),
+      );
+    });
+  });
+
+  describe('permission guard integration', () => {
+    let app: INestApplication;
+
+    beforeAll(async () => {
+      const moduleRef = await Test.createTestingModule({
+        imports: [AuthorizationModule],
+        controllers: [AuthorizationTestController],
+      })
+        .overrideProvider(DatabaseService)
+        .useValue({
+          $connect: jest.fn(),
+          $disconnect: jest.fn(),
+        })
+        .overrideProvider(PROJECT_SCOPE_REPOSITORY)
+        .useValue({ findProjectScope: jest.fn() })
+        .compile();
+
+      app = moduleRef.createNestApplication();
+      app.use(
+        (rawRequest: Request, _response: Response, next: NextFunction) => {
+          const contextRequest = rawRequest as RequestWithContext;
+          const role = rawRequest.header('x-test-authenticated-role') as
+            RoleCode | undefined;
+
+          contextRequest.requestId = 'authorization-test-request';
+          if (role) {
+            contextRequest.user = buildUser(role);
+          }
+          next();
+        },
+      );
+      app.useGlobalFilters(new ApiErrorFilter());
+      app.setGlobalPrefix('api/v1');
+      await app.init();
+    });
+
+    afterAll(async () => {
+      await app.close();
+    });
+
+    it('returns UNAUTHORIZED when no authenticated user was populated', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/api/v1/authorization-test/system-admin')
+        .expect(401);
+
+      expect(response.body).toEqual({
+        error: {
+          code: 'UNAUTHORIZED',
+          message: '未认证或凭证无效',
+        },
+        meta: {
+          request_id: 'authorization-test-request',
+        },
+      });
+    });
+
+    it('returns the standard FORBIDDEN envelope for an authenticated denial', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/api/v1/authorization-test/system-admin')
+        .set('x-test-authenticated-role', 'ENGINEER')
+        .expect(403);
+
+      expect(response.body).toEqual({
+        error: {
+          code: 'FORBIDDEN',
+          message: '无权执行该操作',
+        },
+        meta: {
+          request_id: 'authorization-test-request',
+        },
+      });
+    });
+
+    it('uses the server-populated user role to permit the protected action', async () => {
+      await request(app.getHttpServer())
+        .get('/api/v1/authorization-test/system-admin')
+        .set('x-test-authenticated-role', 'SYSTEM_ADMIN')
+        .expect(200, { data: { allowed: true } });
+    });
+  });
+
+  describe('project data scope', () => {
+    let repository: jest.Mocked<ProjectScopeRepository>;
+    let scope: ProjectDataScopeService;
+
+    beforeEach(() => {
+      repository = {
+        findProjectScope: jest.fn(),
+      };
+      scope = new ProjectDataScopeService(repository);
+    });
+
+    it.each([
+      'SYSTEM_ADMIN',
+      'EXECUTIVE_VIEWER',
+      'AFTER_SALES_SUPERVISOR',
+    ] as const)('%s can read every non-deleted project', async (role) => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({ managerId: 'another-user' }),
+      );
+
+      await expect(
+        scope.canAccessProject(buildUser(role), 'project-1', 'READ', AS_OF),
+      ).resolves.toBe(true);
+    });
+
+    it('lets a project manager read and manage a project they manage', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({ managerId: 'user-project-manager' }),
+      );
+      const user = buildUser('PROJECT_MANAGER');
+
+      await expect(
+        scope.canAccessProject(user, 'project-1', 'READ', AS_OF),
+      ).resolves.toBe(true);
+      await expect(
+        scope.canAccessProject(user, 'project-1', 'MANAGE', AS_OF),
+      ).resolves.toBe(true);
+    });
+
+    it('lets a project manager read by active membership but not manage', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({
+          managerId: 'another-user',
+          membership: activeMembership(),
+        }),
+      );
+      const user = buildUser('PROJECT_MANAGER');
+
+      await expect(
+        scope.canAccessProject(user, 'project-1', 'READ', AS_OF),
+      ).resolves.toBe(true);
+      await expect(
+        scope.canAccessProject(user, 'project-1', 'MANAGE', AS_OF),
+      ).resolves.toBe(false);
+    });
+
+    it('lets an engineer read through active membership', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({ membership: activeMembership() }),
+      );
+
+      await expect(
+        scope.canAccessProject(
+          buildUser('ENGINEER'),
+          'project-1',
+          'READ',
+          AS_OF,
+        ),
+      ).resolves.toBe(true);
+    });
+
+    it('denies an engineer who is not a project member', async () => {
+      repository.findProjectScope.mockResolvedValue(buildProjectScope());
+
+      await expect(
+        scope.canAccessProject(
+          buildUser('ENGINEER'),
+          'project-1',
+          'READ',
+          AS_OF,
+        ),
+      ).resolves.toBe(false);
+    });
+
+    it('denies a soft-deleted project even to a global role', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({ deletedAt: new Date('2026-09-10T00:00:00Z') }),
+      );
+
+      await expect(
+        scope.canAccessProject(
+          buildUser('SYSTEM_ADMIN'),
+          'project-1',
+          'READ',
+          AS_OF,
+        ),
+      ).resolves.toBe(false);
+    });
+
+    it('denies a soft-deleted project membership', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({
+          membership: {
+            ...activeMembership(),
+            deleted_at: new Date('2026-09-10T00:00:00Z'),
+          },
+        }),
+      );
+
+      await expect(
+        scope.canAccessProject(
+          buildUser('ENGINEER'),
+          'project-1',
+          'READ',
+          AS_OF,
+        ),
+      ).resolves.toBe(false);
+    });
+
+    it('denies an ended project membership', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({
+          membership: {
+            ...activeMembership(),
+            left_at: new Date('2026-09-10T00:00:00Z'),
+          },
+        }),
+      );
+
+      await expect(
+        scope.canAccessProject(
+          buildUser('ENGINEER'),
+          'project-1',
+          'READ',
+          AS_OF,
+        ),
+      ).resolves.toBe(false);
+    });
+
+    it('evaluates membership dates using the Asia/Shanghai business day', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({
+          membership: {
+            joined_at: new Date('2026-09-12T00:00:00Z'),
+            left_at: null,
+            deleted_at: null,
+          },
+        }),
+      );
+
+      await expect(
+        scope.canAccessProject(
+          buildUser('ENGINEER'),
+          'project-1',
+          'READ',
+          new Date('2026-09-11T16:30:00Z'),
+        ),
+      ).resolves.toBe(true);
+    });
+
+    it('keeps executive and engineer manage scope empty', () => {
+      expect(
+        scope.buildProjectFilter(
+          buildUser('EXECUTIVE_VIEWER'),
+          'MANAGE',
+          AS_OF,
+        ),
+      ).toEqual({ deleted_at: null, id: { in: [] } });
+      expect(
+        scope.buildProjectFilter(buildUser('ENGINEER'), 'MANAGE', AS_OF),
+      ).toEqual({ deleted_at: null, id: { in: [] } });
+    });
+
+    it('builds a reusable active-membership filter for engineer reads', () => {
+      expect(
+        scope.buildProjectFilter(buildUser('ENGINEER'), 'READ', AS_OF),
+      ).toEqual({
+        deleted_at: null,
+        members: {
+          some: {
+            user_id: 'user-engineer',
+            deleted_at: null,
+            joined_on: { lte: new Date('2026-09-11T00:00:00.000Z') },
+            OR: [
+              { left_on: null },
+              { left_on: { gte: new Date('2026-09-11T00:00:00.000Z') } },
+            ],
+          },
+        },
+      });
+    });
+
+    it('returns FORBIDDEN when asserting a denied project scope', async () => {
+      repository.findProjectScope.mockResolvedValue(buildProjectScope());
+
+      await expect(
+        scope.assertProjectAccess(
+          buildUser('ENGINEER'),
+          'project-1',
+          'READ',
+          AS_OF,
+        ),
+      ).rejects.toMatchObject({
+        response: {
+          code: 'FORBIDDEN',
+          message: '无权访问该项目',
+        },
+        status: 403,
+      });
+    });
+  });
+});
+
+function buildUser(role: RoleCode): UserSummary {
+  return {
+    id: `user-${role.toLowerCase().replaceAll('_', '-')}`,
+    employee_no: 'TEST-001',
+    login_name: 'test.user',
+    display_name: '测试用户',
+    role_code: role,
+    status: 'ACTIVE',
+  };
+}
+
+function activeMembership() {
+  return {
+    joined_at: new Date('2026-09-01T00:00:00Z'),
+    left_at: null,
+    deleted_at: null,
+  };
+}
+
+function buildProjectScope(
+  overrides: {
+    readonly managerId?: string;
+    readonly deletedAt?: Date | null;
+    readonly membership?: ProjectScopeRecord['membership'];
+  } = {},
+): ProjectScopeRecord {
+  return {
+    id: 'project-1',
+    manager_id: overrides.managerId ?? 'another-user',
+    deleted_at: overrides.deletedAt ?? null,
+    membership: overrides.membership ?? null,
+  };
+}
