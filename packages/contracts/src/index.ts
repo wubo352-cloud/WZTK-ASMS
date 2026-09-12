@@ -13,6 +13,24 @@ export type RoleCode =
 
 export type UserStatus = 'ACTIVE' | 'DISABLED' | 'LOCKED';
 
+export type PermissionCode =
+  | 'project.read'
+  | 'project.manage'
+  | 'project-member.read'
+  | 'project-member.manage'
+  | 'daily-report.read'
+  | 'daily-report.create'
+  | 'daily-report.manage'
+  | 'issue.read'
+  | 'issue.create'
+  | 'issue.transition'
+  | 'issue.close'
+  | 'issue.reopen'
+  | 'dashboard.read'
+  | 'system.admin';
+
+export type ProjectAccessMode = 'READ' | 'MANAGE';
+
 export type ProjectStatus =
   'NORMAL' | 'RISK' | 'ABNORMAL' | 'COMPLETED' | 'ARCHIVED';
 

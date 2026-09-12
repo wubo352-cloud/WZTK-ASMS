@@ -12,6 +12,15 @@
     "apps/*"
   ],
   "overrides": {
+    "@istanbuljs/load-nyc-config": {
+      "js-yaml": "3.15.2"
+    },
+    "@nestjs/platform-express@11.2.3": {
+      "multer": "2.3.0"
+    },
+    "cosmiconfig": {
+      "js-yaml": "4.3.2"
+    },
     "deepmerge-ts": "8.0.2",
     "mysql2": "3.24.3",
     "qs": "6.16.0"

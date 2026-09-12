@@ -85,6 +85,18 @@ P2 提供认证运行时基础：
 
 当前自动化测试通过 mocked repository 覆盖认证行为；MySQL-backed 集成测试留待后续任务授权。
 
+## P2 Authorization and project data scope
+
+P2-002 提供可供后续业务控制器调用的服务端授权基础：
+
+- `AuthorizationService` 使用稳定权限码检查五个 V1 主角色的功能权限；
+- `RequirePermission` 与 `PermissionGuard` 从已认证的 `request.user` 读取主角色，未认证返回 `UNAUTHORIZED`，已认证但无权限返回 `FORBIDDEN`；
+- `ProjectDataScopeService` 对单个项目执行读取或管理范围判断，也能生成供未来列表接口使用的 Prisma 查询过滤器；
+- 项目软删除、成员软删除、尚未生效或已经结束的成员关系均不会授予访问权；
+- 项目经理可读取其负责或参与的项目，但只有 `projects.manager_id` 指向本人时才能管理；工程师只能读取有效参与项目；公司高层只有全局读取范围。
+
+授权测试使用 mocked repository，不需要本地 MySQL。此基础层尚未应用到未实现的项目、日报、问题或 Dashboard 路由，也不包含权限管理界面、权限种子数据或业务 CRUD。
+
 ## 可选 MySQL 8.4
 
 如果本机已有 Docker，请先在 `.env` 中设置本地密码，再运行：
