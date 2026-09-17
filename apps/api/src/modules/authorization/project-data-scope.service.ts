@@ -67,6 +67,19 @@ export class ProjectDataScopeService {
     }
   }
 
+  async assertProjectBusinessWrite(
+    user: ProjectScopeUser,
+    projectId: string,
+    asOf = new Date(),
+  ): Promise<void> {
+    await this.assertProjectAccess(
+      user,
+      projectId,
+      user.role_code === 'PROJECT_MANAGER' ? 'MANAGE' : 'READ',
+      asOf,
+    );
+  }
+
   buildProjectFilter(
     user: ProjectScopeUser,
     mode: ProjectAccessMode,

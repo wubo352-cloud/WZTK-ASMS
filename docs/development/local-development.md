@@ -44,6 +44,27 @@ npm run dev:web
 - API：`3000`
 - MySQL：`3306`
 
+## P3 本地试用初始化
+
+本地 MySQL 健康后，从根目录执行：
+
+```bash
+npm run local:prepare
+npm run dev
+```
+
+`local:prepare` 先运行已提交的 Migration，再幂等 upsert 虚构的本地试用数据。浏览器打开 <http://127.0.0.1:5173>。试用账号为：
+
+- `admin.local`（系统管理员）
+- `supervisor.local`（售后主管）
+- `manager.local`（项目经理）
+- `engineer.local`（工程师）
+- `executive.local`（公司高层）
+
+统一初始密码：`ChangeMeLocalOnly!2026`。它是公开记录在仓库中的本地试用凭据，只能用于虚构试用数据，绝不能复用于生产或真实数据环境。
+
+停止 API/Web 时，在对应终端按 `Ctrl+C`。若通过 Compose 启动 MySQL，执行 `docker compose down` 可停止容器且保留命名数据卷；不得使用 `-v`，除非明确决定删除本地试用数据。
+
 正常启动时，Web 开发服务器仅绑定 `127.0.0.1:5173`，并将 `/api` 代理到 API。健康检查位于 `GET /api/v1/health`。
 
 ## 可选实体手机 LAN 测试
@@ -106,4 +127,4 @@ docker compose config
 docker compose up -d mysql
 ```
 
-如果 `docker` 命令不可用，跳过 Compose 验证并在交付记录中标为 `NOT RUN`。不要为此任务安装 Docker、MySQL 或其他系统软件。
+如果 `docker` 命令不可用，可使用机器上已经安装的 MySQL 8 服务并配置 `DATABASE_URL`。如果 Docker、`mysql` 客户端和本地 MySQL 服务均不存在，跳过持久化运行验证并在交付记录中标为 `BLOCKED_BY_LOCAL_MYSQL_UNAVAILABLE`。不要为此任务安装 Docker、MySQL 或其他系统软件。

@@ -1,0 +1,85 @@
+# WZTK-ASMS P3 本地浏览器试用交付记录
+
+## 控制信息
+
+- 任务：`WZTK-ASMS-P3-LOCAL-TRIAL-001`
+- 基线：`main@8889dca990e8c48f90c08b4e6ccbd27596390138`
+- 分支：`feature/p3-local-trial-001`
+- 交付方式：新建 Draft PR 至 `main`，保持 Draft、不得合并
+- 数据边界：仅虚构的本地试用数据；未导入真实客户数据、未部署公网
+
+## 本地试用范围
+
+同一个响应式 Web 提供以下最小闭环：
+
+`登录 -> 项目列表 -> 项目详情 -> 日报创建/列表 -> 问题创建/列表/流转 -> Dashboard`
+
+Web 调用真实 NestJS API 契约；API 使用现有访问令牌、权限守卫、项目数据范围服务和 Prisma/MySQL 持久化实现。布局验收使用拦截的虚构 API 响应，仅证明三个视口的页面布局，不替代 MySQL 运行验收。
+
+## 启动方式
+
+1. 安装 Node.js 24、npm 11，并执行 `npm ci`。
+2. 将 `.env.example` 复制为 `.env`，设置本地 MySQL URL、数据库密码和两个至少 32 字符的随机令牌密钥；不得提交 `.env`。
+3. Docker 可用时运行 `docker compose up -d mysql`；否则使用已经安装的 MySQL 8 服务。
+4. 执行 `npm run local:prepare`（Migration + 幂等试用种子）。
+5. 执行 `npm run dev`。
+6. 打开 <http://127.0.0.1:5173>；API 健康地址为 <http://localhost:3000/api/v1/health>。
+7. 终端按 `Ctrl+C` 停止 API/Web；Compose MySQL 用 `docker compose down` 停止并保留数据卷。
+
+本地虚构账号：`admin.local`、`supervisor.local`、`manager.local`、`engineer.local`、`executive.local`。统一初始密码为 `ChangeMeLocalOnly!2026`，绝不能用于生产或真实数据环境。
+
+## API 与安全边界
+
+- 项目列表/详情：服务端按主角色和有效成员关系过滤。
+- 日报和问题读取：要求对应读权限及项目读取范围。
+- 日报和问题写入：项目经理必须是项目负责人；工程师必须是有效项目成员；售后主管具有全局售后范围；公司高层只读。
+- 问题流转：遵守单向最小状态机与乐观版本检查，并写入问题日志。
+- 最终关闭：仅项目负责人角色的项目经理或售后主管可执行；工程师和系统管理员均不可绕过业务规则。
+- 重开：仅售后主管可执行且必须填写原因；Web 本轮不暴露重开入口。
+- 软删除项目、成员、日报和问题不会用于授予访问或返回幂等成功。
+
+自动化证据：
+
+- 项目经理不能写入仅以成员身份参与的项目；
+- 工程师不能读取无关项目；
+- 公司高层不能创建问题或管理日报；
+- 项目经理、售后主管可最终关闭，工程师不可最终关闭；仅售后主管可重开。
+
+## 响应式证据
+
+证据目录：`docs/delivery/evidence/WZTK-ASMS-P3-LOCAL-TRIAL-001/`
+
+| 视口     |                         文档宽度 | 横向溢出 | 被裁剪操作 | 本地试用标识 |
+| -------- | -------------------------------: | -------- | ---------- | ------------ |
+| 390x844  |                              390 | 否       | 无         | 可见         |
+| 768x1024 |  753（浏览器滚动条占用其余宽度） | 否       | 无         | 可见         |
+| 1440x900 | 1425（浏览器滚动条占用其余宽度） | 否       | 无         | 可见         |
+
+截图覆盖项目详情、日报入口、问题入口和流转操作。颜色使用深色正文、白色卡片和高对比状态色；人工查看未发现重叠或不可读文字。`responsive-metrics.json` 明确将证据模式标记为 `mock-assisted-layout-only`。
+
+## 运行环境与验证
+
+执行机结果：
+
+- `docker --version`：`NOT AVAILABLE`
+- `mysql --version`：`NOT AVAILABLE`
+- Windows MySQL/MariaDB 服务：未发现
+- 因此 Compose 配置/启动、MySQL 健康、Migration、Seed、API + 持久化业务流浏览器冒烟：`NOT RUN`
+- 环境状态：`BLOCKED_BY_LOCAL_MYSQL_UNAVAILABLE`
+
+静态、单元和构建验证在提交前全部执行；最终命令和结果记录在 Draft PR 正文。浏览器布局证据由 `node scripts/capture-responsive-evidence.mjs` 可重复生成。
+
+## 首个可用内部发布门禁评估
+
+状态：**未达到**。
+
+精确阻塞：执行机没有 Docker、MySQL 客户端或本地 MySQL/MariaDB 服务，无法启动并实际验证持久化 MySQL 支持的认证、项目、日报、问题关闭和 Dashboard 完整流程。因此不得使用 `First usable internal release candidate reached` 标题或表述。
+
+最近下一步：在已安装 MySQL 8 或 Docker 的本地环境按上述步骤运行 Migration/Seed/API/Web，然后用五个角色逐项完成真实持久化旅程与权限冒烟；全部通过后再创建新的受控验证任务评估门禁。
+
+## 已知限制
+
+- 尚无本机 MySQL 持久化运行证据。
+- 本轮不包含附件、通知、AI、外部集成、原生应用、Electron、高级报表或生产部署。
+- 访问令牌仅保存在浏览器内存中；刷新令牌继续使用 HttpOnly Cookie。
+- 本地试用种子凭据公开且仅用于虚构数据，生产环境必须使用独立初始化与密钥管理流程。

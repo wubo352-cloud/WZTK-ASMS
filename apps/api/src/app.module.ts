@@ -8,6 +8,10 @@ import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { AuthorizationModule } from './modules/authorization/authorization.module';
+import { DailyReportsModule } from './modules/daily-reports/daily-reports.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { IssuesModule } from './modules/issues/issues.module';
+import { ProjectsModule } from './modules/projects/projects.module';
 import { UsersModule } from './modules/users/users.module';
 
 @Module({
@@ -36,6 +40,10 @@ import { UsersModule } from './modules/users/users.module';
     AuthModule,
     AuthorizationModule,
     UsersModule,
+    ProjectsModule,
+    DailyReportsModule,
+    IssuesModule,
+    DashboardModule,
   ],
   providers: [
     {

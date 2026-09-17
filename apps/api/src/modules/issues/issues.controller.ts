@@ -1,0 +1,73 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import type {
+  CreateIssueRequest,
+  IssueListResponse,
+  IssueResponse,
+  IssueTransitionRequest,
+} from '@wztk/contracts';
+
+import type { RequestWithContext } from '../../common/types/request-with-context';
+import { AccessTokenGuard } from '../auth/guards/access-token.guard';
+import { PermissionCodes } from '../authorization/authorization.constants';
+import { RequirePermission } from '../authorization/decorators/require-permission.decorator';
+import { PermissionGuard } from '../authorization/guards/permission.guard';
+import { IssuesService } from './issues.service';
+
+@Controller('projects/:projectId/issues')
+@UseGuards(AccessTokenGuard, PermissionGuard)
+export class IssuesController {
+  constructor(private readonly issues: IssuesService) {}
+
+  @Get()
+  @RequirePermission(PermissionCodes.ISSUE_READ)
+  async list(
+    @Param('projectId') projectId: string,
+    @Req() request: RequestWithContext,
+  ): Promise<IssueListResponse> {
+    return {
+      data: await this.issues.list(request.user!, projectId),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Post()
+  @RequirePermission(PermissionCodes.ISSUE_CREATE)
+  async create(
+    @Param('projectId') projectId: string,
+    @Body() body: CreateIssueRequest,
+    @Req() request: RequestWithContext,
+  ): Promise<IssueResponse> {
+    return {
+      data: await this.issues.create(request.user!, projectId, body),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Patch(':issueId/transition')
+  @RequirePermission(PermissionCodes.ISSUE_TRANSITION)
+  async transition(
+    @Param('projectId') projectId: string,
+    @Param('issueId') issueId: string,
+    @Body() body: IssueTransitionRequest,
+    @Req() request: RequestWithContext,
+  ): Promise<IssueResponse> {
+    return {
+      data: await this.issues.transition(
+        request.user!,
+        projectId,
+        issueId,
+        body,
+      ),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+}

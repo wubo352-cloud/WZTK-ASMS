@@ -106,6 +106,21 @@ describe('Authorization runtime foundation', () => {
         }),
       );
     });
+
+    it('prevents an executive viewer from creating or editing business records', () => {
+      expect(() =>
+        authorization.assertPermission(
+          'EXECUTIVE_VIEWER',
+          PermissionCodes.ISSUE_CREATE,
+        ),
+      ).toThrow(expect.objectContaining({ status: 403 }));
+      expect(() =>
+        authorization.assertPermission(
+          'EXECUTIVE_VIEWER',
+          PermissionCodes.DAILY_REPORT_MANAGE,
+        ),
+      ).toThrow(expect.objectContaining({ status: 403 }));
+    });
   });
 
   describe('permission guard integration', () => {
@@ -398,6 +413,50 @@ describe('Authorization runtime foundation', () => {
         },
         status: 403,
       });
+    });
+
+    it('prevents a project manager from business writes on a membership-only project', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({
+          managerId: 'another-user',
+          membership: activeMembership(),
+        }),
+      );
+
+      await expect(
+        scope.assertProjectBusinessWrite(
+          buildUser('PROJECT_MANAGER'),
+          'project-1',
+          AS_OF,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('prevents an engineer from reading an unrelated project', async () => {
+      repository.findProjectScope.mockResolvedValue(buildProjectScope());
+
+      await expect(
+        scope.assertProjectAccess(
+          buildUser('ENGINEER'),
+          'project-1',
+          'READ',
+          AS_OF,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('lets an engineer write business records only within an active membership', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({ membership: activeMembership() }),
+      );
+
+      await expect(
+        scope.assertProjectBusinessWrite(
+          buildUser('ENGINEER'),
+          'project-1',
+          AS_OF,
+        ),
+      ).resolves.toBeUndefined();
     });
   });
 });

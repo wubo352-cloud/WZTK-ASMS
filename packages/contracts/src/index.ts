@@ -140,6 +140,30 @@ export interface ProjectSummary {
   readonly version: number;
 }
 
+export interface ProjectStageSummary {
+  readonly id: string;
+  readonly sequence: number;
+  readonly name: string;
+  readonly status: TaskStatus;
+  readonly planned_end_on?: ISODate;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  readonly description?: string;
+  readonly customer: {
+    readonly id: string;
+    readonly customer_code: string;
+    readonly name: string;
+  };
+  readonly manager: Pick<UserSummary, 'id' | 'display_name'>;
+  readonly members: readonly ProjectMemberSummary[];
+  readonly stages: readonly ProjectStageSummary[];
+}
+
+export type ProjectListResponse = ApiSuccess<readonly ProjectSummary[]>;
+
+export type ProjectDetailResponse = ApiSuccess<ProjectDetail>;
+
 export interface ProjectMemberSummary {
   readonly id: string;
   readonly project_id: string;
@@ -178,6 +202,10 @@ export interface CreateDailyReportRequest {
   readonly tomorrow_plan: string;
   readonly client_request_id: string;
 }
+
+export type DailyReportListResponse = ApiSuccess<readonly DailyReportSummary[]>;
+
+export type DailyReportResponse = ApiSuccess<DailyReportSummary>;
 
 export interface IssueSummary {
   readonly id: string;
@@ -221,6 +249,10 @@ export interface IssueTransitionRequest {
   readonly comment?: string;
 }
 
+export type IssueListResponse = ApiSuccess<readonly IssueSummary[]>;
+
+export type IssueResponse = ApiSuccess<IssueSummary>;
+
 export interface DashboardSummary {
   readonly business_date: ISODate;
   readonly timezone: 'Asia/Shanghai';
@@ -233,3 +265,5 @@ export interface DashboardSummary {
   readonly overdue_task_total: number;
   readonly risk_projects: readonly ProjectSummary[];
 }
+
+export type DashboardResponse = ApiSuccess<DashboardSummary>;

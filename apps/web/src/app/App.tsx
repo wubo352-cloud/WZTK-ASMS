@@ -1,13 +1,11 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter } from 'react-router-dom';
 
-import { InitializationPage } from './InitializationPage';
+import { TrialApp } from './TrialApp';
 
 export function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="*" element={<InitializationPage />} />
-      </Routes>
+      <TrialApp />
     </BrowserRouter>
   );
 }
