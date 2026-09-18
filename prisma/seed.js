@@ -95,9 +95,45 @@ const permissionsByRole = {
 };
 
 async function main() {
+  await import('dotenv/config');
   const { hash } = await import('@node-rs/argon2');
   const { PrismaClient } = await import('@prisma/client');
-  database = new PrismaClient();
+  const { PrismaMariaDb } = await import('@prisma/adapter-mariadb');
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error('DATABASE_URL is required for local trial seed');
+  }
+  const url = new URL(databaseUrl);
+  if (
+    url.protocol !== 'mysql:' ||
+    !url.hostname ||
+    !url.username ||
+    !url.password ||
+    !url.pathname ||
+    url.pathname === '/' ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error('DATABASE_URL must be a MySQL connection URL');
+  }
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new Error('Local trial seed refuses a non-local MySQL host');
+  }
+  const port = url.port ? Number(url.port) : 3306;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('DATABASE_URL has an invalid port');
+  }
+  const adapter = new PrismaMariaDb({
+    host: url.hostname === 'localhost' ? '127.0.0.1' : url.hostname,
+    port,
+    user: decodeURIComponent(url.username),
+    password: decodeURIComponent(url.password),
+    database: decodeURIComponent(url.pathname.slice(1)),
+    connectionLimit: 5,
+    acquireTimeout: 5000,
+    connectTimeout: 5000,
+  });
+  database = new PrismaClient({ adapter });
   const passwordHash = await hash(LOCAL_PASSWORD);
 
   for (const [code, id] of Object.entries(ids.roles)) {

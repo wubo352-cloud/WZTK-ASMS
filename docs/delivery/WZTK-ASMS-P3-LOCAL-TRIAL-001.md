@@ -69,6 +69,12 @@ Web 调用真实 NestJS API 契约；API 使用现有访问令牌、权限守卫
 
 静态、单元和构建验证在提交前全部执行；最终命令和结果记录在 Draft PR 正文。浏览器布局证据由 `node scripts/capture-responsive-evidence.mjs` 可重复生成。
 
+### 2026-09-18 试用登录故障修复
+
+- 用户在试用登录时收到“请求失败，请检查本地 API 与数据库是否已启动”。复查发现原依赖安装未生成 Prisma Client 时 API 无法启动；生成后，Prisma 7 的 MySQL 运行时仍缺少必需的 driver adapter。现为 API 和种子脚本配置 `@prisma/adapter-mariadb`，并让 `db:seed` 自行生成 Client。
+- `localhost` 数据库地址在本机曾解析为 `::1`；驱动配置现归一到 `127.0.0.1`，与现有本机试用数据库端口映射一致。API 启动时执行只读查询，避免数据库未连接却返回健康检查 200。种子脚本拒绝非本机地址，以免公开试用凭据写入远程库。
+- 当前执行机仍无 Docker、MySQL 客户端、MySQL/MariaDB 服务或 `3306` 监听；真实登录及持久化业务流仍为 `BLOCKED_BY_LOCAL_MYSQL_UNAVAILABLE`。未执行 Migration、Seed，未修改数据库数据。API 缺库启动失败已实测；不将此视为完整试用验收。
+
 ## 首个可用内部发布门禁评估
 
 状态：**未达到**。

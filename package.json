@@ -18,6 +18,9 @@
     "@nestjs/platform-express@11.2.3": {
       "multer": "2.3.0"
     },
+    "@prisma/adapter-mariadb@7.10.0": {
+      "mariadb": "3.5.4"
+    },
     "cosmiconfig": {
       "js-yaml": "4.3.2"
     },
@@ -39,7 +42,7 @@
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
-    "db:seed": "node prisma/seed.js",
+    "db:seed": "npm run prisma:generate && node prisma/seed.js",
     "local:prepare": "npm run db:migrate && npm run db:seed"
   },
   "devDependencies": {
@@ -53,5 +56,8 @@
     "prisma": "7.10.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.68.0"
+  },
+  "dependencies": {
+    "@prisma/adapter-mariadb": "7.10.0"
   }
 }

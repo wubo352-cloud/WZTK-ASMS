@@ -55,6 +55,8 @@ npm run dev
 
 `local:prepare` 先运行已提交的 Migration，再幂等 upsert 虚构的本地试用数据。浏览器打开 <http://127.0.0.1:5173>。试用账号为：
 
+先确认本地 MySQL 已监听 `.env` 中的端口（默认 `3306`），再运行初始化命令。种子脚本只接受 `localhost`、`127.0.0.1` 或 `::1`，防止将公开的试用账号写入远程数据库。API 启动时会实际查询 MySQL；如果数据库不可用，API 启动失败，而不是让健康检查误报正常。只启动 Web 或只看到健康页面，不代表登录链路可用。
+
 - `admin.local`（系统管理员）
 - `supervisor.local`（售后主管）
 - `manager.local`（项目经理）
