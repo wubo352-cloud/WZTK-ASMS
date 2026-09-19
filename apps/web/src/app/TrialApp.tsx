@@ -195,7 +195,9 @@ function AuthenticatedShell({
       </header>
       <nav className="main-nav" aria-label="主导航">
         <Link to="/projects">项目</Link>
-        <Link to="/dashboard">Dashboard</Link>
+        {user.role_code !== 'ENGINEER' && (
+          <Link to="/dashboard">Dashboard</Link>
+        )}
       </nav>
       <main className="workspace-main">
         <Routes>
@@ -204,7 +206,16 @@ function AuthenticatedShell({
             path="/projects/:projectId"
             element={<ProjectPage user={user} />}
           />
-          <Route path="/dashboard" element={<DashboardPage />} />
+          <Route
+            path="/dashboard"
+            element={
+              user.role_code === 'ENGINEER' ? (
+                <Navigate to="/projects" replace />
+              ) : (
+                <DashboardPage />
+              )
+            }
+          />
           <Route path="*" element={<Navigate to="/projects" replace />} />
         </Routes>
       </main>
@@ -389,7 +400,8 @@ function ReportForm({
   const [open, setOpen] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
     try {
       await createReport(project.id, {
         project_id: project.id,
@@ -402,7 +414,7 @@ function ReportForm({
         tomorrow_plan: String(data.get('tomorrow_plan')),
         client_request_id: crypto.randomUUID(),
       });
-      event.currentTarget.reset();
+      form.reset();
       setOpen(false);
       setError('');
       onCreated();
@@ -480,7 +492,8 @@ function IssueForm({
   const [open, setOpen] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
     try {
       await createIssue(projectId, {
         project_id: projectId,
@@ -490,7 +503,7 @@ function IssueForm({
         risk_level: String(data.get('risk_level')) as 'MEDIUM',
         client_request_id: crypto.randomUUID(),
       });
-      event.currentTarget.reset();
+      form.reset();
       setOpen(false);
       setError('');
       onCreated();

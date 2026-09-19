@@ -49,6 +49,7 @@ export const ROLE_PERMISSION_CODES: Readonly<
     PermissionCodes.ISSUE_CREATE,
     PermissionCodes.ISSUE_TRANSITION,
     PermissionCodes.ISSUE_CLOSE,
+    PermissionCodes.DASHBOARD_READ,
   ]),
   ENGINEER: Object.freeze([
     PermissionCodes.PROJECT_READ,

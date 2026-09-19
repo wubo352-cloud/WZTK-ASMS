@@ -70,6 +70,7 @@ describe('Authorization runtime foundation', () => {
         PermissionCodes.ISSUE_CREATE,
         PermissionCodes.ISSUE_TRANSITION,
         PermissionCodes.ISSUE_CLOSE,
+        PermissionCodes.DASHBOARD_READ,
       ],
       ENGINEER: [
         PermissionCodes.PROJECT_READ,
@@ -105,6 +106,18 @@ describe('Authorization runtime foundation', () => {
           status: 403,
         }),
       );
+    });
+
+    it('allows a project manager to read scoped Dashboard data but denies an engineer', () => {
+      expect(
+        authorization.hasPermission(
+          'PROJECT_MANAGER',
+          PermissionCodes.DASHBOARD_READ,
+        ),
+      ).toBe(true);
+      expect(
+        authorization.hasPermission('ENGINEER', PermissionCodes.DASHBOARD_READ),
+      ).toBe(false);
     });
 
     it('prevents an executive viewer from creating or editing business records', () => {

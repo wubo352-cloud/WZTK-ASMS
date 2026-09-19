@@ -26,6 +26,8 @@ Web 调用真实 NestJS API 契约；API 使用现有访问令牌、权限守卫
 6. 打开 <http://127.0.0.1:5173>；API 健康地址为 <http://localhost:3000/api/v1/health>。
 7. 终端按 `Ctrl+C` 停止 API/Web；Compose MySQL 用 `docker compose down` 停止并保留数据卷。
 
+本次执行机已配置自动启动的 Windows 服务 `WZTKASMSMySQL84`。重启电脑后，若数据库未运行，可在 PowerShell 执行 `Start-Service WZTKASMSMySQL84`；在仓库根目录执行 `npm run dev` 即可重新启动 API/Web。数据库已有 Migration 与种子数据，不必每次重复初始化；若需确认配置可执行 `npm run local:prepare`。数据目录不应随意删除。
+
 本地虚构账号：`admin.local`、`supervisor.local`、`manager.local`、`engineer.local`、`executive.local`。统一初始密码为 `ChangeMeLocalOnly!2026`，绝不能用于生产或真实数据环境。
 
 ## API 与安全边界
@@ -62,10 +64,11 @@ Web 调用真实 NestJS API 契约；API 使用现有访问令牌、权限守卫
 执行机结果：
 
 - `docker --version`：`NOT AVAILABLE`
-- `mysql --version`：`NOT AVAILABLE`
-- Windows MySQL/MariaDB 服务：未发现
-- 因此 Compose 配置/启动、MySQL 健康、Migration、Seed、API + 持久化业务流浏览器冒烟：`NOT RUN`
-- 环境状态：`BLOCKED_BY_LOCAL_MYSQL_UNAVAILABLE`
+- 2026-09-18 首次交付时，MySQL 客户端和服务均不可用，持久化验收曾标记为 `BLOCKED_BY_LOCAL_MYSQL_UNAVAILABLE`。
+- 业主随后明确授权直接处理数据库运行环境。本机通过官方 Winget 包安装 MySQL 8.4.9，新增自动启动的 `WZTKASMSMySQL84` 服务，数据库仅监听 `127.0.0.1:3306`，数据目录为 `D:\WZTK-ASMS-local-runtime\mysql84\data`。API 的 `3000` 端口另设入站阻断规则，实测本机回环健康检查仍可用。
+- `npm run db:migrate` 成功应用 `20260827000000_p1_contract_baseline`；`npm run db:seed` 连续两次成功。只使用虚构的本地试用数据，没有导入真实客户资料。
+- 真实浏览器以 `manager.local` 登录后，已看到两个项目、项目详情、日报创建及列表、问题创建和 `OPEN → ANALYZING → RESOLVING → VERIFYING → CLOSED` 流转、Dashboard 实际汇总。项目经理参与但不负责的项目写入、工程师读取无关项目、公司高层创建问题、工程师最终关闭问题均由真实 API 返回 `403`。
+- 本次发现并修复项目经理 Dashboard 权限与种子数据不一致，以及日报/问题表单成功写入后误报失败的问题。工程师无 Dashboard 权限，Web 不再展示该入口；服务端拒绝仍是最终控制。
 
 静态、单元和构建验证在提交前全部执行；最终命令和结果记录在 Draft PR 正文。浏览器布局证据由 `node scripts/capture-responsive-evidence.mjs` 可重复生成。
 
@@ -73,19 +76,19 @@ Web 调用真实 NestJS API 契约；API 使用现有访问令牌、权限守卫
 
 - 用户在试用登录时收到“请求失败，请检查本地 API 与数据库是否已启动”。复查发现原依赖安装未生成 Prisma Client 时 API 无法启动；生成后，Prisma 7 的 MySQL 运行时仍缺少必需的 driver adapter。现为 API 和种子脚本配置 `@prisma/adapter-mariadb`，并让 `db:seed` 自行生成 Client。
 - `localhost` 数据库地址在本机曾解析为 `::1`；驱动配置现归一到 `127.0.0.1`，与现有本机试用数据库端口映射一致。API 启动时执行只读查询，避免数据库未连接却返回健康检查 200。种子脚本拒绝非本机地址，以免公开试用凭据写入远程库。
-- 当前执行机仍无 Docker、MySQL 客户端、MySQL/MariaDB 服务或 `3306` 监听；真实登录及持久化业务流仍为 `BLOCKED_BY_LOCAL_MYSQL_UNAVAILABLE`。未执行 Migration、Seed，未修改数据库数据。API 缺库启动失败已实测；不将此视为完整试用验收。
+- 该修复提交最初完成时仍无本地数据库，API 缺库启动失败已实测。之后业主另行明确授权安装 MySQL；实际迁移、种子与浏览器验收结果记录在下方“运行环境与验证”中。
 
 ## 首个可用内部发布门禁评估
 
-状态：**未达到**。
+状态：**待独立验收，未宣称达到**。
 
-精确阻塞：执行机没有 Docker、MySQL 客户端或本地 MySQL/MariaDB 服务，无法启动并实际验证持久化 MySQL 支持的认证、项目、日报、问题关闭和 Dashboard 完整流程。因此不得使用 `First usable internal release candidate reached` 标题或表述。
+持久化 MySQL 支持的代表性流程已在本机通过，但这不是项目经理对精确提交与安全边界的独立验收。本交付仍保持 Draft PR，不使用 `First usable internal release candidate reached` 标题或表述。
 
-最近下一步：在已安装 MySQL 8 或 Docker 的本地环境按上述步骤运行 Migration/Seed/API/Web，然后用五个角色逐项完成真实持久化旅程与权限冒烟；全部通过后再创建新的受控验证任务评估门禁。
+最近下一步：项目经理复核本次真实运行证据、精确提交的自动化与 CI 结果及本地启动/恢复方式，再决定是否发出首个可用内部版本门禁通知。
 
 ## 已知限制
 
-- 尚无本机 MySQL 持久化运行证据。
+- 本次完成了项目经理代表性浏览器流程和四类真实权限拒绝；尚需项目经理独立验收，不将本地试用视为生产上线。
 - 本轮不包含附件、通知、AI、外部集成、原生应用、Electron、高级报表或生产部署。
 - 访问令牌仅保存在浏览器内存中；刷新令牌继续使用 HttpOnly Cookie。
 - 本地试用种子凭据公开且仅用于虚构数据，生产环境必须使用独立初始化与密钥管理流程。
