@@ -14,5 +14,10 @@ export interface AuthUserRepository {
   findSessionByRefreshTokenHash(
     refreshTokenHash: string,
   ): Promise<AuthSessionRecord | null>;
+  rotateSession(
+    sessionId: string,
+    rotatedAt: Date,
+    successor: CreateSessionInput,
+  ): Promise<boolean>;
   revokeSession(sessionId: string, revokedAt: Date): Promise<void>;
 }

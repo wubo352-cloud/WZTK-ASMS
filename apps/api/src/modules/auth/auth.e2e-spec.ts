@@ -47,15 +47,7 @@ class InMemoryAuthUserRepository implements AuthUserRepository {
       throw new Error('test user missing');
     }
 
-    const session: AuthSessionRecord = {
-      id: `session-${++this.sessionSequence}`,
-      user_id: input.userId,
-      refresh_token_hash: input.refreshTokenHash,
-      expires_at: input.expiresAt,
-      revoked_at: null,
-      user,
-    };
-
+    const session = this.makeSession(input, user);
     this.sessions.set(session.id, session);
     return session;
   }
@@ -81,6 +73,31 @@ class InMemoryAuthUserRepository implements AuthUserRepository {
           user,
         }
       : null;
+  }
+
+  async rotateSession(
+    sessionId: string,
+    rotatedAt: Date,
+    successor: CreateSessionInput,
+  ): Promise<boolean> {
+    const current = this.sessions.get(sessionId);
+    const user = this.users.get(successor.userId);
+    if (
+      !current ||
+      current.user_id !== successor.userId ||
+      current.revoked_at ||
+      current.expires_at <= rotatedAt ||
+      !user ||
+      user.deleted_at ||
+      user.status !== 'ACTIVE'
+    ) {
+      return false;
+    }
+
+    const next = this.makeSession(successor, user);
+    this.sessions.set(current.id, { ...current, revoked_at: rotatedAt });
+    this.sessions.set(next.id, next);
+    return true;
   }
 
   activeSessionCount(): number {
@@ -120,6 +137,20 @@ class InMemoryAuthUserRepository implements AuthUserRepository {
         revoked_at: revokedAt,
       });
     }
+  }
+
+  private makeSession(
+    input: CreateSessionInput,
+    user: AuthUserRecord,
+  ): AuthSessionRecord {
+    return {
+      id: `session-${++this.sessionSequence}`,
+      user_id: input.userId,
+      refresh_token_hash: input.refreshTokenHash,
+      expires_at: input.expiresAt,
+      revoked_at: null,
+      user,
+    };
   }
 }
 
@@ -280,6 +311,48 @@ describe('Auth runtime endpoints', () => {
       Date,
     );
     expect(repository.sessions.size).toBe(2);
+  });
+
+  it('issues only one successor when two requests renew the same session', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        login_name: 'eng.wang',
+        password: 'CorrectHorseBattery1!',
+      })
+      .expect(200);
+    const firstCookie = login.headers['set-cookie'][0] as string;
+    const firstSession = repository.firstSession();
+    const findSession =
+      repository.findSessionByRefreshTokenHash.bind(repository);
+    const reads = Promise.withResolvers<void>();
+    let readCount = 0;
+    jest
+      .spyOn(repository, 'findSessionByRefreshTokenHash')
+      .mockImplementation(async (hash) => {
+        // Both requests must observe the old session before either can claim it.
+        const snapshot = await findSession(hash);
+        if (++readCount === 2) reads.resolve();
+        await reads.promise;
+        return snapshot;
+      });
+
+    const responses = await Promise.all(
+      [1, 2].map(() =>
+        request(app.getHttpServer())
+          .post('/api/v1/auth/refresh')
+          .set('Cookie', firstCookie),
+      ),
+    );
+
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      200, 401,
+    ]);
+    expect(repository.sessions.get(firstSession.id)?.revoked_at).toBeInstanceOf(
+      Date,
+    );
+    expect(repository.sessions.size).toBe(2);
+    expect(repository.activeSessionCount()).toBe(1);
   });
 
   it('rejects refresh for a soft-deleted user without rotating the session', async () => {

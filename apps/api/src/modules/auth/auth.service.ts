@@ -113,14 +113,14 @@ export class AuthService {
     await this.assertUserCanAuthenticate(session.user);
 
     const nextRefreshToken = this.refreshTokens.issue(now);
-    await this.users.revokeSession(session.id, now);
-    await this.users.createSession({
+    const rotated = await this.users.rotateSession(session.id, now, {
       userId: session.user_id,
       refreshTokenHash: nextRefreshToken.hash,
       expiresAt: nextRefreshToken.expiresAt,
       userAgent: context.userAgent,
       ipHash: context.ip ? this.hashIp(context.ip) : undefined,
     });
+    if (!rotated) throw this.invalidCredentials();
 
     return {
       data: this.accessTokens.sign(session.user_id),

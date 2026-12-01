@@ -14,11 +14,13 @@ const api = vi.hoisted(() => ({
   fetchIssues: vi.fn(),
   createReport: vi.fn(),
   createIssue: vi.fn(),
+  transitionIssue: vi.fn(),
 }));
 
 vi.mock('../shared/api/client', () => ({
   ...api,
   errorMessage: () => '提交失败',
+  observeSessionExpiry: () => () => undefined,
 }));
 
 const manager: UserSummary = {
@@ -55,6 +57,7 @@ describe('TrialApp local forms', () => {
     api.fetchIssues.mockResolvedValue([]);
     api.createReport.mockResolvedValue({ id: 'r1' });
     api.createIssue.mockResolvedValue({ id: 'i1' });
+    api.transitionIssue.mockResolvedValue({ id: 'i1' });
   });
 
   afterEach(() => cleanup());
@@ -120,5 +123,71 @@ describe('TrialApp local forms', () => {
     await screen.findByRole('heading', { name: project.name });
 
     expect(screen.queryByRole('link', { name: 'Dashboard' })).toBeNull();
+  });
+
+  it('reuses the same request identifier when retrying an unchanged report', async () => {
+    api.createReport.mockRejectedValueOnce(new Error('connection lost'));
+    const user = userEvent.setup();
+    showProject();
+    await screen.findByRole('heading', { name: project.name });
+    await user.click(screen.getByRole('button', { name: '+ 新建日报' }));
+    await user.type(
+      screen.getByRole('textbox', { name: '今日工作' }),
+      '试用检查',
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: '明日计划' }),
+      '复核记录',
+    );
+    await user.click(screen.getByRole('button', { name: '提交日报' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: '提交日报' }));
+    await waitFor(() => expect(api.createReport).toHaveBeenCalledTimes(2));
+    expect(api.createReport.mock.calls[1]?.[1]).toEqual(
+      api.createReport.mock.calls[0]?.[1],
+    );
+  });
+
+  it('uses the Shanghai business date for a new report', async () => {
+    vi.setSystemTime(new Date('2026-12-01T17:00:00Z'));
+    try {
+      const user = userEvent.setup();
+      showProject();
+      await screen.findByRole('heading', { name: project.name });
+      await user.click(screen.getByRole('button', { name: '+ 新建日报' }));
+      expect(screen.getByLabelText('日期')).toHaveValue('2026-12-02');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends the operator’s verification result before closing an issue', async () => {
+    api.fetchIssues.mockResolvedValue([
+      {
+        id: 'i1',
+        issue_no: 'LOCAL-ISS-001',
+        title: '试用问题',
+        description: '仅供试用',
+        status: 'VERIFYING',
+        risk_level: 'LOW',
+        version: 4,
+      },
+    ]);
+    const user = userEvent.setup();
+    showProject();
+    await user.click(
+      await screen.findByRole('button', { name: '流转至 已关闭' }),
+    );
+    expect(api.transitionIssue).not.toHaveBeenCalled();
+    await user.type(
+      screen.getByRole('textbox', { name: '验证结果' }),
+      '复检通过，记录已保存',
+    );
+    await user.click(screen.getByRole('button', { name: '确认关闭' }));
+    expect(api.transitionIssue).toHaveBeenCalledWith('p1', 'i1', {
+      to_status: 'CLOSED',
+      version: 4,
+      verification_result: '复检通过，记录已保存',
+    });
   });
 });

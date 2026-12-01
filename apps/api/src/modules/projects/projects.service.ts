@@ -1,12 +1,48 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import type {
+  AddProjectStageRequest,
+  CreateProjectCustomerRequest,
+  CreateProjectRequest,
+  ProjectCreateOptions,
+  ProjectCustomerOption,
   ProjectDetail,
+  ProjectMemberSummary,
+  ProjectStageSummary,
   ProjectSummary,
+  ProjectUserOption,
+  UpdateProjectStatusRequest,
   UserSummary,
 } from '@wztk/contracts';
 
+import {
+  enumValue,
+  invalid,
+  isoDate,
+  optionalText,
+  requiredText,
+} from '../../common/validation/request-validation';
 import { DatabaseService } from '../../infrastructure/database/database.service';
 import { ProjectDataScopeService } from '../authorization/project-data-scope.service';
+
+const ASSIGNABLE_MANAGER_ROLES = [
+  'PROJECT_MANAGER',
+  'AFTER_SALES_SUPERVISOR',
+] as const;
+const PROJECT_STATUSES = [
+  'NORMAL',
+  'RISK',
+  'ABNORMAL',
+  'COMPLETED',
+  'ARCHIVED',
+] as const;
+const RISK_LEVELS = ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
 
 @Injectable()
 export class ProjectsService {
@@ -30,70 +66,343 @@ export class ProjectsService {
 
     const project = await this.database.project.findFirst({
       where: { id: projectId, deleted_at: null },
-      select: {
-        ...projectSummarySelect,
-        description: true,
-        customer: {
-          select: { id: true, customer_code: true, name: true },
-        },
-        manager: { select: { id: true, display_name: true } },
-        members: {
-          where: { deleted_at: null },
-          orderBy: { joined_on: 'asc' },
-          select: {
-            id: true,
-            project_id: true,
-            user_id: true,
-            member_role: true,
-            joined_on: true,
-            left_on: true,
-            user: { select: { display_name: true } },
-          },
-        },
-        stages: {
-          where: { deleted_at: null },
-          orderBy: { sequence: 'asc' },
-          select: {
-            id: true,
-            sequence: true,
-            name: true,
-            status: true,
-            planned_end_on: true,
-          },
-        },
-      },
+      select: projectDetailSelect,
     });
 
     if (!project) {
       throw new NotFoundException({ code: 'NOT_FOUND', message: '项目不存在' });
     }
 
-    return {
-      ...toProjectSummary(project),
-      ...(project.description ? { description: project.description } : {}),
-      customer: project.customer,
-      manager: project.manager,
-      members: project.members.map((member) => ({
-        id: member.id,
-        project_id: member.project_id,
-        user_id: member.user_id,
-        display_name: member.user.display_name,
-        member_role: member.member_role,
-        joined_on: dateOnly(member.joined_on),
-        ...(member.left_on ? { left_on: dateOnly(member.left_on) } : {}),
-      })),
-      stages: project.stages.map((stage) => ({
-        id: stage.id,
-        sequence: stage.sequence,
-        name: stage.name,
-        status: stage.status,
-        ...(stage.planned_end_on
-          ? { planned_end_on: dateOnly(stage.planned_end_on) }
-          : {}),
-      })),
-    };
+    return toProjectDetail(project);
+  }
+
+  async createOptions(user: UserSummary): Promise<ProjectCreateOptions> {
+    assertCanCreateProject(user);
+    const [customers, managers] = await Promise.all([
+      this.database.customer.findMany({
+        where: { deleted_at: null },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        select: customerOptionSelect,
+      }),
+      this.database.user.findMany({
+        where: activeUsersWithRoles(ASSIGNABLE_MANAGER_ROLES),
+        orderBy: [{ display_name: 'asc' }, { id: 'asc' }],
+        select: userOptionSelect,
+      }),
+    ]);
+    return { customers, managers };
+  }
+
+  async createCustomer(
+    user: UserSummary,
+    body: CreateProjectCustomerRequest,
+  ): Promise<ProjectCustomerOption> {
+    assertCanCreateProject(user);
+    assertRequestBody(body);
+    const customerCode = requiredText(body.customer_code, 'customer_code', 60);
+    const name = requiredText(body.name, 'name', 120);
+
+    return this.writeTransaction(
+      (transaction) =>
+        transaction.customer.create({
+          data: {
+            customer_code: customerCode,
+            name,
+            created_by: user.id,
+            updated_by: user.id,
+          },
+          select: customerOptionSelect,
+        }),
+      '客户编号已存在',
+    );
+  }
+
+  async create(
+    user: UserSummary,
+    body: CreateProjectRequest,
+  ): Promise<ProjectDetail> {
+    assertCanCreateProject(user);
+    assertRequestBody(body);
+    const projectNo = requiredText(body.project_no, 'project_no', 60);
+    const name = requiredText(body.name, 'name', 160);
+    const customerId = requiredText(body.customer_id, 'customer_id', 36);
+    const managerId = requiredText(body.manager_id, 'manager_id', 36);
+    const stageName = requiredText(
+      body.initial_stage_name,
+      'initial_stage_name',
+      120,
+    );
+    const plannedEndOn = readOptionalDate(
+      body.planned_end_on,
+      'planned_end_on',
+    );
+    const description = optionalText(body.description, 'description', 10000);
+    const actor = { created_by: user.id, updated_by: user.id };
+
+    const project = await this.writeTransaction(async (transaction) => {
+      const customer = await transaction.customer.findFirst({
+        where: { id: customerId, deleted_at: null },
+        select: { id: true },
+      });
+      if (!customer) invalid('customer_id', '请选择有效的客户');
+
+      const manager = await transaction.user.findFirst({
+        where: {
+          id: managerId,
+          ...activeUsersWithRoles(ASSIGNABLE_MANAGER_ROLES),
+        },
+        select: { id: true },
+      });
+      if (!manager) invalid('manager_id', '请选择有效的项目经理或售后主管');
+
+      return transaction.project.create({
+        data: {
+          customer_id: customer.id,
+          manager_id: manager.id,
+          project_no: projectNo,
+          name,
+          planned_end_on: plannedEndOn,
+          description,
+          ...actor,
+          stages: { create: { sequence: 1, name: stageName, ...actor } },
+          members: {
+            create: {
+              user_id: manager.id,
+              member_role: 'PROJECT_MANAGER',
+              joined_on: shanghaiBusinessDay(),
+              ...actor,
+            },
+          },
+        },
+        select: projectDetailSelect,
+      });
+    }, '项目编号已存在');
+    return toProjectDetail(project);
+  }
+
+  async updateStatus(
+    user: UserSummary,
+    projectId: string,
+    body: UpdateProjectStatusRequest,
+  ): Promise<ProjectDetail> {
+    assertRequestBody(body);
+    if (!Number.isSafeInteger(body.version) || body.version < 1) {
+      invalid('version', '必须为正整数');
+    }
+    const status = enumValue(body.status, 'status', PROJECT_STATUSES);
+    const riskLevel = enumValue(body.risk_level, 'risk_level', RISK_LEVELS);
+
+    const project = await this.writeTransaction(async (transaction) => {
+      await this.assertCanManageProject(transaction, user, projectId);
+      const changed = await transaction.project.updateMany({
+        where: { id: projectId, version: body.version },
+        data: {
+          status,
+          risk_level: riskLevel,
+          updated_by: user.id,
+          version: { increment: 1 },
+        },
+      });
+      if (changed.count !== 1) projectConflict();
+      return transaction.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: projectDetailSelect,
+      });
+    });
+    return toProjectDetail(project);
+  }
+
+  async memberOptions(
+    user: UserSummary,
+    projectId: string,
+  ): Promise<readonly ProjectUserOption[]> {
+    await this.projectScope.assertProjectAccess(user, projectId, 'MANAGE');
+    const today = shanghaiBusinessDay();
+    return this.database.user.findMany({
+      where: {
+        ...activeUsersWithRoles(['ENGINEER']),
+        project_memberships: {
+          none: {
+            project_id: projectId,
+            OR: [
+              { member_role: { not: 'ENGINEER' } },
+              {
+                deleted_at: null,
+                joined_on: { lte: today },
+                OR: [{ left_on: null }, { left_on: { gte: today } }],
+              },
+            ],
+          },
+        },
+      },
+      orderBy: [{ display_name: 'asc' }, { id: 'asc' }],
+      select: userOptionSelect,
+    });
+  }
+
+  async addEngineer(
+    user: UserSummary,
+    projectId: string,
+    userId: string,
+  ): Promise<ProjectMemberSummary> {
+    const member = await this.writeTransaction(async (transaction) => {
+      await this.assertCanManageProject(transaction, user, projectId);
+      const engineer = await transaction.user.findFirst({
+        where: { id: userId, ...activeUsersWithRoles(['ENGINEER']) },
+        select: { id: true },
+      });
+      if (!engineer) invalid('user_id', '请选择有效的工程师账号');
+
+      const where = {
+        project_id_user_id: { project_id: projectId, user_id: engineer.id },
+      };
+      const existing = await transaction.projectMember.findUnique({
+        where,
+        select: { ...projectMemberSelect, deleted_at: true },
+      });
+      const today = shanghaiBusinessDay();
+      if (existing) {
+        if (existing.member_role !== 'ENGINEER') {
+          invalid('user_id', '无法通过此操作更改现有成员的项目角色');
+        }
+        if (
+          !existing.deleted_at &&
+          existing.joined_on <= today &&
+          (!existing.left_on || existing.left_on >= today)
+        ) {
+          return existing;
+        }
+
+        return transaction.projectMember.update({
+          where,
+          data: {
+            joined_on: today,
+            left_on: null,
+            deleted_at: null,
+            updated_by: user.id,
+            version: { increment: 1 },
+          },
+          select: projectMemberSelect,
+        });
+      }
+
+      return transaction.projectMember.create({
+        data: {
+          project_id: projectId,
+          user_id: engineer.id,
+          member_role: 'ENGINEER',
+          joined_on: today,
+          created_by: user.id,
+          updated_by: user.id,
+        },
+        select: projectMemberSelect,
+      });
+    });
+    return toProjectMember(member);
+  }
+
+  async revokeEngineer(
+    user: UserSummary,
+    projectId: string,
+    userId: string,
+  ): Promise<void> {
+    await this.writeTransaction(async (transaction) => {
+      await this.assertCanManageProject(transaction, user, projectId);
+      await transaction.projectMember.updateMany({
+        where: {
+          project_id: projectId,
+          user_id: userId,
+          member_role: 'ENGINEER',
+          deleted_at: null,
+        },
+        data: {
+          deleted_at: new Date(),
+          updated_by: user.id,
+          version: { increment: 1 },
+        },
+      });
+    });
+  }
+
+  async addStage(
+    user: UserSummary,
+    projectId: string,
+    body: AddProjectStageRequest,
+  ): Promise<ProjectStageSummary> {
+    assertRequestBody(body);
+    const name = requiredText(body.name, 'name', 120);
+    const plannedEndOn = readOptionalDate(
+      body.planned_end_on,
+      'planned_end_on',
+    );
+    const stage = await this.writeTransaction(async (transaction) => {
+      await this.assertCanManageProject(transaction, user, projectId);
+      const lastStage = await transaction.projectStage.aggregate({
+        where: { project_id: projectId },
+        _max: { sequence: true },
+      });
+      return transaction.projectStage.create({
+        data: {
+          project_id: projectId,
+          sequence: (lastStage._max.sequence ?? 0) + 1,
+          name,
+          planned_end_on: plannedEndOn,
+          created_by: user.id,
+          updated_by: user.id,
+        },
+        select: projectStageSelect,
+      });
+    });
+    return toProjectStage(stage);
+  }
+
+  private async assertCanManageProject(
+    transaction: Prisma.TransactionClient,
+    user: UserSummary,
+    projectId: string,
+  ): Promise<void> {
+    const project = await transaction.project.findFirst({
+      where: {
+        AND: [
+          { id: projectId },
+          this.projectScope.buildProjectFilter(user, 'MANAGE'),
+        ],
+      },
+      select: { id: true },
+    });
+    if (!project) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: '无权管理该项目',
+      });
+    }
+  }
+
+  private async writeTransaction<T>(
+    write: (transaction: Prisma.TransactionClient) => Promise<T>,
+    duplicateMessage?: string,
+  ): Promise<T> {
+    try {
+      return await this.database.$transaction(write, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2002') projectConflict(duplicateMessage);
+        if (error.code === 'P2034') projectConflict();
+      }
+      throw error;
+    }
   }
 }
+
+const customerOptionSelect = {
+  id: true,
+  customer_code: true,
+  name: true,
+} as const;
+
+const userOptionSelect = { id: true, display_name: true } as const;
 
 const projectSummarySelect = {
   id: true,
@@ -106,6 +415,131 @@ const projectSummarySelect = {
   planned_end_on: true,
   version: true,
 } as const;
+
+const projectMemberSelect = {
+  id: true,
+  project_id: true,
+  user_id: true,
+  member_role: true,
+  joined_on: true,
+  left_on: true,
+  user: { select: { display_name: true } },
+} as const;
+
+const projectStageSelect = {
+  id: true,
+  sequence: true,
+  name: true,
+  status: true,
+  planned_end_on: true,
+} as const;
+
+const projectDetailSelect = {
+  ...projectSummarySelect,
+  description: true,
+  customer: { select: customerOptionSelect },
+  manager: { select: userOptionSelect },
+  members: {
+    where: { deleted_at: null },
+    orderBy: { joined_on: 'asc' },
+    select: projectMemberSelect,
+  },
+  stages: {
+    where: { deleted_at: null },
+    orderBy: { sequence: 'asc' },
+    select: projectStageSelect,
+  },
+} as const satisfies Prisma.ProjectSelect;
+
+function toProjectDetail(
+  project: Prisma.ProjectGetPayload<{ select: typeof projectDetailSelect }>,
+): ProjectDetail {
+  return {
+    ...toProjectSummary(project),
+    ...(project.description ? { description: project.description } : {}),
+    customer: project.customer,
+    manager: project.manager,
+    members: project.members.map(toProjectMember),
+    stages: project.stages.map(toProjectStage),
+  };
+}
+
+function toProjectMember(
+  member: Prisma.ProjectMemberGetPayload<{
+    select: typeof projectMemberSelect;
+  }>,
+): ProjectMemberSummary {
+  return {
+    id: member.id,
+    project_id: member.project_id,
+    user_id: member.user_id,
+    display_name: member.user.display_name,
+    member_role: member.member_role,
+    joined_on: dateOnly(member.joined_on),
+    ...(member.left_on ? { left_on: dateOnly(member.left_on) } : {}),
+  };
+}
+
+function toProjectStage(
+  stage: Prisma.ProjectStageGetPayload<{ select: typeof projectStageSelect }>,
+): ProjectStageSummary {
+  return {
+    id: stage.id,
+    sequence: stage.sequence,
+    name: stage.name,
+    status: stage.status,
+    ...(stage.planned_end_on
+      ? { planned_end_on: dateOnly(stage.planned_end_on) }
+      : {}),
+  };
+}
+
+function activeUsersWithRoles(
+  roles: readonly UserSummary['role_code'][],
+): Prisma.UserWhereInput {
+  return {
+    status: 'ACTIVE',
+    deleted_at: null,
+    role: { code: { in: [...roles] }, deleted_at: null },
+  };
+}
+
+function assertCanCreateProject(user: UserSummary): void {
+  if (
+    user.role_code !== 'SYSTEM_ADMIN' &&
+    user.role_code !== 'AFTER_SALES_SUPERVISOR'
+  ) {
+    throw new ForbiddenException({
+      code: 'FORBIDDEN',
+      message: '仅系统管理员或售后主管可新建客户和项目',
+    });
+  }
+}
+
+function assertRequestBody(body: unknown): void {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    invalid('body', '必须提供项目内容');
+  }
+}
+
+function readOptionalDate(value: unknown, field: string): Date | undefined {
+  if (value === undefined || value === '') return undefined;
+  const date = isoDate(value, field);
+  if (date.getUTCFullYear() < 1000)
+    invalid(field, '年份必须在 1000 至 9999 之间');
+  return date;
+}
+
+function shanghaiBusinessDay(): Date {
+  const businessDate = dateOnly(new Date(Date.now() + SHANGHAI_OFFSET_MS));
+  return new Date(`${businessDate}T00:00:00.000Z`);
+}
+
+function projectConflict(
+  message = '项目已被其他操作更新，请刷新后重试',
+): never {
+  throw new ConflictException({ code: 'VERSION_CONFLICT', message });
+}
 
 function toProjectSummary(project: {
   id: string;

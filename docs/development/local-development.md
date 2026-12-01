@@ -44,18 +44,29 @@ npm run dev:web
 - API：`3000`
 - MySQL：`3306`
 
-## P3 本地试用初始化
+## Windows 本机试用
 
-本地 MySQL 健康后，从根目录执行：
+在已经配置 Windows MySQL 服务的电脑上，先在 PowerShell 查看服务。
 
-```bash
-npm run local:prepare
-npm run dev
+```powershell
+Get-Service WZTKASMSMySQL84
 ```
 
-`local:prepare` 先运行已提交的 Migration，再幂等 upsert 虚构的本地试用数据。浏览器打开 <http://127.0.0.1:5173>。试用账号为：
+状态应为 `Running`。已配置自动启动的服务通常随系统启动。若服务已停止，可以在有权限的 PowerShell 运行 `Start-Service WZTKASMSMySQL84`。
 
-先确认本地 MySQL 已监听 `.env` 中的端口（默认 `3306`），再运行初始化命令。种子脚本只接受 `localhost`、`127.0.0.1` 或 `::1`，防止将公开的试用账号写入远程数据库。API 启动时会实际查询 MySQL；如果数据库不可用，API 启动失败，而不是让健康检查误报正常。只启动 Web 或只看到健康页面，不代表登录链路可用。
+首次使用或更新后，在源码根目录执行 `npm ci` 和 `npm run build`。首次初始化试用数据库时，先确认 `.env` 指向本机的 `wztk_asms`，再运行 `npm run local:prepare`。它依次执行数据库迁移和试用种子。已有试用库以后续迁移为准，使用 `npm run db:migrate` 即可。重新运行种子会更新内置试用账号和基础记录，每次启动时无需执行。
+
+```powershell
+node scripts/start-local-trial.mjs
+```
+
+浏览器打开 <http://127.0.0.1:5173/>。API 和网页由一个进程提供，均通过该回环地址访问。启动器使用编译后的产物，只接受本机 MySQL 的 `wztk_asms` 数据库。应用启动时会查询 MySQL，启动失败时先看终端中的错误。可在另一个 PowerShell 窗口验证。
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:5173/api/v1/health
+```
+
+返回 `status = ok` 后，可用以下账号走一遍试用流程。
 
 - `admin.local`（系统管理员）
 - `supervisor.local`（售后主管）
@@ -65,9 +76,24 @@ npm run dev
 
 统一初始密码：`ChangeMeLocalOnly!2026`。它是公开记录在仓库中的本地试用凭据，只能用于虚构试用数据，绝不能复用于生产或真实数据环境。
 
-停止 API/Web 时，在对应终端按 `Ctrl+C`。若通过 Compose 启动 MySQL，执行 `docker compose down` 可停止容器且保留命名数据卷；不得使用 `-v`，除非明确决定删除本地试用数据。
+停止应用时，在其终端按 `Ctrl+C`。如果端口 `5173` 已被占用，先检查并结束自己此前启动的试用或开发进程。若通过 Compose 启动 MySQL，`docker compose down` 会停止容器并保留数据卷。
 
-正常启动时，Web 开发服务器仅绑定 `127.0.0.1:5173`，并将 `/api` 代理到 API。健康检查位于 `GET /api/v1/health`。
+使用 `npm run dev` 时，Vite 监听 `127.0.0.1:5173`，将 `/api` 代理到 `127.0.0.1:3000`。构建版与开发版应分开启动。
+
+### 重跑本机验收
+
+构建完成并初始化虚构试用库后，先停止自己运行中的应用进程，空出端口 `5173`。验收脚本会启动应用，创建一组编号为 `LOCAL-SMOKE-*` 的独立虚构记录，并重启应用检查项目、日报和问题状态是否保留。
+
+```powershell
+$env:WZTK_TRIAL_SMOKE_PASSWORD = Read-Host '请输入本机试用密码' -MaskInput
+try {
+  node scripts/smoke-local-trial.mjs
+} finally {
+  Remove-Item Env:\WZTK_TRIAL_SMOKE_PASSWORD
+}
+```
+
+脚本会退出自己的应用进程，数据库会保留打印出的虚构验收项目编号。可重新启动应用，按该编号核对记录。
 
 ## 可选实体手机 LAN 测试
 
@@ -78,7 +104,15 @@ npm run dev:api
 npm run dev:web:lan
 ```
 
-警告：`dev:web:lan` 绑定 `0.0.0.0`，会把 Vite 开发服务器和 `/api` 代理暴露给本地网络。仅在可信局域网中短时使用，并在测试后立即停止。此命令不提供 HTTPS、安全边界或生产部署能力。
+`dev:web:lan` 绑定 `0.0.0.0`，向局域网开放 Vite 开发服务器和 `/api` 代理。它适用于可信局域网中的页面布局检查。手机通过局域网 IP 访问 HTTP 时，浏览器可能禁用生成提交标识所需的 Web Crypto。真机完整提交流程请在 HTTPS 试用环境验收。
+
+## 多人内部试用环境准备
+
+多人试用需有公司指定的主机、内部域名及受信任的 HTTPS 证书。反向代理在应用同一主机上提供 `apps/web/dist`，将 `/api` 转发到监听回环地址的 Nest API，并为前端路由提供 `index.html` 回退。使用 `npm run build` 生成发布产物，在 `apps/api` 目录运行 `npm start`。应用环境中将 `CORS_ORIGIN` 设置为内部 HTTPS 地址，将 `COOKIE_SECURE` 设为 `true`，使用专用数据库和独立密钥。由主机的服务管理器负责应用启动与日志。
+
+内部试用数据库单独运行 `db:migrate`，由运维发放实际账号并验证停用流程。虚构账号种子保留于本机试用数据库。变更前先备份 MySQL，保存上一版本的构建与配置副本。在隔离数据库上演练恢复备份、服务启动和回滚。备份应与应用主机分开存放，记录恢复日期及验证结果。
+
+实际主机交付后，用售后主管完成项目、日报及问题流程，用工程师和只读账号验证权限，再从手机和电脑分别登录。带真实数据的试用须使用已经完成安全检查、独立验收和恢复演练的版本。
 
 ## 质量命令
 
@@ -106,19 +140,19 @@ P2 提供认证运行时基础：
 
 本地 `COOKIE_SECURE=false` 时 refresh cookie 使用 `HttpOnly + SameSite=Lax`。生产 HTTPS 应设置 `COOKIE_SECURE=true`，此时 cookie 使用 `HttpOnly + Secure + SameSite=Strict`。
 
-当前自动化测试通过 mocked repository 覆盖认证行为；MySQL-backed 集成测试留待后续任务授权。
+认证自动化测试使用模拟仓储验证会话逻辑。本机验收脚本另用真实 MySQL 验证登录、会话刷新和退出。
 
 ## P2 Authorization and project data scope
 
-P2-002 提供可供后续业务控制器调用的服务端授权基础：
+P2-002 建立的服务端授权已用于试用版业务接口。
 
 - `AuthorizationService` 使用稳定权限码检查五个 V1 主角色的功能权限；
 - `RequirePermission` 与 `PermissionGuard` 从已认证的 `request.user` 读取主角色，未认证返回 `UNAUTHORIZED`，已认证但无权限返回 `FORBIDDEN`；
-- `ProjectDataScopeService` 对单个项目执行读取或管理范围判断，也能生成供未来列表接口使用的 Prisma 查询过滤器；
+- `ProjectDataScopeService` 对单个项目执行读取或管理范围判断，并为列表生成 Prisma 查询过滤器；
 - 项目软删除、成员软删除、尚未生效或已经结束的成员关系均不会授予访问权；
 - 项目经理可读取其负责或参与的项目，但只有 `projects.manager_id` 指向本人时才能管理；工程师只能读取有效参与项目；公司高层只有全局读取范围。
 
-授权测试使用 mocked repository，不需要本地 MySQL。此基础层尚未应用到未实现的项目、日报、问题或 Dashboard 路由，也不包含权限管理界面、权限种子数据或业务 CRUD。
+授权单元测试使用模拟仓储。本机验收通过真实接口核对工程师项目访问范围、问题关闭权限和高层只读权限。
 
 ## 可选 MySQL 8.4
 
@@ -129,4 +163,4 @@ docker compose config
 docker compose up -d mysql
 ```
 
-如果 `docker` 命令不可用，可使用机器上已经安装的 MySQL 8 服务并配置 `DATABASE_URL`。如果 Docker、`mysql` 客户端和本地 MySQL 服务均不存在，跳过持久化运行验证并在交付记录中标为 `BLOCKED_BY_LOCAL_MYSQL_UNAVAILABLE`。不要为此任务安装 Docker、MySQL 或其他系统软件。
+如果没有 Docker，可使用已经安装的 MySQL 8 服务并配置 `DATABASE_URL`。试用启动器要求数据库先可用，并可从已构建的 API 连接。

@@ -1,13 +1,16 @@
 import type {
   DailyReportSummary,
   DashboardSummary,
+  IssueCategory,
   IssueStatus,
   IssueSummary,
   ProjectDetail,
   ProjectSummary,
+  ReportWorkType,
+  RiskLevel,
   UserSummary,
 } from '@wztk/contracts';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   Link,
   Navigate,
@@ -28,9 +31,11 @@ import {
   fetchReports,
   login,
   logout,
+  observeSessionExpiry,
   restoreSession,
   transitionIssue,
 } from '../shared/api/client';
+import { CreateProjectPage, ProjectManagement } from './ProjectManagement';
 
 type SessionState =
   | { kind: 'loading' }
@@ -41,9 +46,13 @@ export function TrialApp() {
   const [session, setSession] = useState<SessionState>({ kind: 'loading' });
 
   useEffect(() => {
+    const unsubscribe = observeSessionExpiry(() =>
+      setSession({ kind: 'signed-out' }),
+    );
     restoreSession()
       .then((user) => setSession({ kind: 'signed-in', user }))
       .catch(() => setSession({ kind: 'signed-out' }));
+    return unsubscribe;
   }, []);
 
   if (session.kind === 'loading') {
@@ -70,8 +79,8 @@ function LoginPage({
 }: {
   onSignedIn: (user: UserSummary) => void;
 }) {
-  const [loginName, setLoginName] = useState('manager.local');
-  const [password, setPassword] = useState('ChangeMeLocalOnly!2026');
+  const [loginName, setLoginName] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -112,7 +121,7 @@ function LoginPage({
           </div>
         </div>
         <h2>登录工作台</h2>
-        <p className="muted">使用种子账号体验完整业务流程。</p>
+        <p className="muted">请输入试用账号的登录名或工号。</p>
         <form onSubmit={(event) => void submit(event)} className="stack-form">
           <label>
             登录名
@@ -142,13 +151,6 @@ function LoginPage({
             {submitting ? '正在登录…' : '进入本地工作台'}
           </button>
         </form>
-        <details className="demo-accounts">
-          <summary>其他角色账号</summary>
-          <p>
-            admin.local / executive.local / supervisor.local / engineer.local
-          </p>
-          <p>统一本地密码：ChangeMeLocalOnly!2026</p>
-        </details>
       </section>
     </main>
   );
@@ -162,6 +164,9 @@ function AuthenticatedShell({
   onSignedOut: () => void;
 }) {
   const navigate = useNavigate();
+  const canCreateProject = ['SYSTEM_ADMIN', 'AFTER_SALES_SUPERVISOR'].includes(
+    user.role_code,
+  );
   async function signOut() {
     try {
       await logout();
@@ -201,7 +206,20 @@ function AuthenticatedShell({
       </nav>
       <main className="workspace-main">
         <Routes>
-          <Route path="/projects" element={<ProjectsPage />} />
+          <Route
+            path="/projects"
+            element={<ProjectsPage canCreateProject={canCreateProject} />}
+          />
+          <Route
+            path="/projects/new"
+            element={
+              canCreateProject ? (
+                <CreateProjectPage />
+              ) : (
+                <Navigate to="/projects" replace />
+              )
+            }
+          />
           <Route
             path="/projects/:projectId"
             element={<ProjectPage user={user} />}
@@ -223,14 +241,22 @@ function AuthenticatedShell({
   );
 }
 
-function ProjectsPage() {
-  const [projects, setProjects] = useState<readonly ProjectSummary[]>([]);
+function ProjectsPage({ canCreateProject }: { canCreateProject: boolean }) {
+  const [projects, setProjects] = useState<readonly ProjectSummary[]>();
   const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
   useEffect(() => {
     fetchProjects()
       .then(setProjects)
       .catch((caught) => setError(errorMessage(caught)));
   }, []);
+  const keyword = query.trim().toLowerCase();
+  const filtered = projects?.filter(
+    (project) =>
+      (!status || project.status === status) &&
+      `${project.project_no} ${project.name}`.toLowerCase().includes(keyword),
+  );
   return (
     <>
       <PageHeading
@@ -239,8 +265,40 @@ function ProjectsPage() {
         copy="列表已按当前账号的服务端数据范围过滤。"
       />
       {error && <ErrorBanner message={error} />}
+      <div className="project-list-actions">
+        <label>
+          搜索项目
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="编号或名称"
+          />
+        </label>
+        <label>
+          状态筛选
+          <select
+            value={status}
+            onChange={(event) => setStatus(event.target.value)}
+          >
+            <option value="">全部</option>
+            {['NORMAL', 'RISK', 'ABNORMAL', 'COMPLETED', 'ARCHIVED'].map(
+              (value) => (
+                <option key={value} value={value}>
+                  {statusLabel(value)}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        {canCreateProject && (
+          <Link className="project-create-link" to="/projects/new">
+            新建项目
+          </Link>
+        )}
+      </div>
       <section className="project-grid" aria-label="项目列表">
-        {projects.map((project) => (
+        {filtered?.map((project) => (
           <Link
             className="project-card"
             key={project.id}
@@ -258,8 +316,10 @@ function ProjectsPage() {
             </div>
           </Link>
         ))}
-        {!error && projects.length === 0 && (
-          <EmptyState text="暂无可访问项目" />
+        {!error && !projects && <p role="status">正在读取项目…</p>}
+        {projects?.length === 0 && <EmptyState text="暂无可访问项目" />}
+        {!!projects?.length && filtered?.length === 0 && (
+          <EmptyState text="没有符合筛选条件的项目" />
         )}
       </section>
     </>
@@ -268,6 +328,16 @@ function ProjectsPage() {
 
 function ProjectPage({ user }: { user: UserSummary }) {
   const { projectId = '' } = useParams();
+  return <ProjectWorkspace key={projectId} projectId={projectId} user={user} />;
+}
+
+function ProjectWorkspace({
+  projectId,
+  user,
+}: {
+  projectId: string;
+  user: UserSummary;
+}) {
   const [project, setProject] = useState<ProjectDetail>();
   const [reports, setReports] = useState<readonly DailyReportSummary[]>([]);
   const [issues, setIssues] = useState<readonly IssueSummary[]>([]);
@@ -299,6 +369,7 @@ function ProjectPage({ user }: { user: UserSummary }) {
       user.role_code,
     ) ||
     (user.role_code === 'PROJECT_MANAGER' && project.manager_id === user.id);
+  const canManage = canWrite && user.role_code !== 'ENGINEER';
 
   return (
     <>
@@ -328,6 +399,13 @@ function ProjectPage({ user }: { user: UserSummary }) {
           value={`${issues.filter((item) => item.status !== 'CLOSED').length}`}
         />
       </section>
+      {canManage && (
+        <ProjectManagement
+          key={project.id}
+          project={project}
+          onChanged={reload}
+        />
+      )}
       <section className="content-grid">
         <div className="content-column">
           <section className="panel">
@@ -337,8 +415,11 @@ function ProjectPage({ user }: { user: UserSummary }) {
                 <h2>现场进展</h2>
               </div>
             </div>
-            {canWrite && (
+            {canWrite && project.stages.length > 0 && (
               <ReportForm project={project} onCreated={() => void reload()} />
+            )}
+            {canWrite && project.stages.length === 0 && (
+              <p>请先由项目负责人添加阶段。</p>
             )}
             <div className="item-list">
               {reports.map((report) => (
@@ -389,6 +470,30 @@ function ProjectPage({ user }: { user: UserSummary }) {
   );
 }
 
+const shanghaiDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function useRequestIds() {
+  const ids = useRef(new Map<string, string>());
+  return {
+    forPayload(payload: object) {
+      const key = JSON.stringify(payload);
+      const existing = ids.current.get(key);
+      if (existing) return existing;
+      const created = crypto.randomUUID();
+      ids.current.set(key, created);
+      return created;
+    },
+    complete() {
+      ids.current.clear();
+    },
+  };
+}
+
 function ReportForm({
   project,
   onCreated,
@@ -398,33 +503,46 @@ function ReportForm({
 }) {
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const requestIds = useRequestIds();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
+    const payload = {
+      project_id: project.id,
+      stage_id: String(data.get('stage_id')),
+      report_date: String(data.get('report_date')),
+      work_type: String(data.get('work_type')) as ReportWorkType,
+      content: String(data.get('content')).trim(),
+      progress_percent: Number(data.get('progress_percent')),
+      problem_flag: data.get('problem_flag') === 'on',
+      tomorrow_plan: String(data.get('tomorrow_plan')).trim(),
+    };
+    setSubmitting(true);
+    setError('');
     try {
       await createReport(project.id, {
-        project_id: project.id,
-        stage_id: String(data.get('stage_id')),
-        report_date: String(data.get('report_date')),
-        work_type: 'ONSITE',
-        content: String(data.get('content')),
-        progress_percent: Number(data.get('progress_percent')),
-        problem_flag: data.get('problem_flag') === 'on',
-        tomorrow_plan: String(data.get('tomorrow_plan')),
-        client_request_id: crypto.randomUUID(),
+        ...payload,
+        client_request_id: requestIds.forPayload(payload),
       });
+      requestIds.complete();
       form.reset();
       setOpen(false);
-      setError('');
       onCreated();
     } catch (caught) {
       setError(errorMessage(caught));
+    } finally {
+      setSubmitting(false);
     }
   }
   return (
     <div className="inline-create">
-      <button className="button-secondary" onClick={() => setOpen(!open)}>
+      <button
+        className="button-secondary"
+        disabled={submitting}
+        onClick={() => setOpen(!open)}
+      >
         {open ? '取消' : '+ 新建日报'}
       </button>
       {open && (
@@ -447,9 +565,21 @@ function ReportForm({
             <input
               type="date"
               name="report_date"
-              defaultValue={new Date().toISOString().slice(0, 10)}
+              defaultValue={shanghaiDate.format(new Date())}
               required
             />
+          </label>
+          <label>
+            工作类型
+            <select name="work_type" defaultValue="ONSITE">
+              {['ONSITE', 'REMOTE', 'TRAVEL', 'SUPPORT', 'OTHER'].map(
+                (value) => (
+                  <option key={value} value={value}>
+                    {workLabel(value)}
+                  </option>
+                ),
+              )}
+            </select>
           </label>
           <label>
             完成进度
@@ -473,8 +603,14 @@ function ReportForm({
           <label className="check-label">
             <input type="checkbox" name="problem_flag" /> 存在问题
           </label>
-          {error && <p className="form-error">{error}</p>}
-          <button>提交日报</button>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button disabled={submitting}>
+            {submitting ? '正在提交…' : '提交日报'}
+          </button>
         </form>
       )}
     </div>
@@ -490,30 +626,44 @@ function IssueForm({
 }) {
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const requestIds = useRequestIds();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
+    const payload = {
+      project_id: projectId,
+      title: String(data.get('title')).trim(),
+      description: String(data.get('description')).trim(),
+      category: String(data.get('category')) as IssueCategory,
+      risk_level: String(data.get('risk_level')) as RiskLevel,
+      due_on: String(data.get('due_on')) || undefined,
+    };
+    setSubmitting(true);
+    setError('');
     try {
       await createIssue(projectId, {
-        project_id: projectId,
-        title: String(data.get('title')),
-        description: String(data.get('description')),
-        category: String(data.get('category')) as 'MECHANICAL',
-        risk_level: String(data.get('risk_level')) as 'MEDIUM',
-        client_request_id: crypto.randomUUID(),
+        ...payload,
+        client_request_id: requestIds.forPayload(payload),
       });
+      requestIds.complete();
       form.reset();
       setOpen(false);
-      setError('');
       onCreated();
     } catch (caught) {
       setError(errorMessage(caught));
+    } finally {
+      setSubmitting(false);
     }
   }
   return (
     <div className="inline-create">
-      <button className="button-secondary" onClick={() => setOpen(!open)}>
+      <button
+        className="button-secondary"
+        disabled={submitting}
+        onClick={() => setOpen(!open)}
+      >
         {open ? '取消' : '+ 新建问题'}
       </button>
       {open && (
@@ -531,7 +681,9 @@ function IssueForm({
               <option value="MECHANICAL">机械</option>
               <option value="ELECTRICAL">电气</option>
               <option value="SOFTWARE">软件</option>
+              <option value="PROCESS">工艺</option>
               <option value="QUALITY">质量</option>
+              <option value="OTHER">其他</option>
             </select>
           </label>
           <label>
@@ -546,8 +698,18 @@ function IssueForm({
             问题描述
             <textarea name="description" rows={3} required />
           </label>
-          {error && <p className="form-error">{error}</p>}
-          <button>提交问题</button>
+          <label>
+            计划处理日期
+            <input type="date" name="due_on" />
+          </label>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button disabled={submitting}>
+            {submitting ? '正在提交…' : '提交问题'}
+          </button>
         </form>
       )}
     </div>
@@ -568,25 +730,36 @@ function IssueItem({
   onChanged: () => void;
 }) {
   const [error, setError] = useState('');
-  const next = nextStatus(issue.status);
-  const canClose =
-    issue.status !== 'VERIFYING' ||
-    ['AFTER_SALES_SUPERVISOR', 'PROJECT_MANAGER'].includes(user.role_code);
-  async function advance() {
+  const [submitting, setSubmitting] = useState(false);
+  const [decisionOpen, setDecisionOpen] = useState(false);
+  const isClosed = issue.status === 'CLOSED';
+  const canReopen = isClosed && user.role_code === 'AFTER_SALES_SUPERVISOR';
+  const next = canReopen ? 'OPEN' : nextStatus(issue.status);
+  const canClose = ['AFTER_SALES_SUPERVISOR', 'PROJECT_MANAGER'].includes(
+    user.role_code,
+  );
+  const requiresDecision = next === 'CLOSED' || canReopen;
+  async function advance(decision?: string) {
     if (!next) return;
+    setSubmitting(true);
+    setError('');
     try {
       await transitionIssue(projectId, issue.id, {
         to_status: next,
         version: issue.version,
-        ...(next === 'CLOSED'
-          ? { verification_result: '本地试用验证通过' }
+        ...(decision && next === 'CLOSED'
+          ? { verification_result: decision }
           : {}),
-        comment: '本地试用页面流转',
+        ...(decision && canReopen ? { reopen_reason: decision } : {}),
       });
-      setError('');
+      setDecisionOpen(false);
       onChanged();
     } catch (caught) {
       setError(errorMessage(caught));
+      // Recover the latest version after a conflict or an interrupted response.
+      onChanged();
+    } finally {
+      setSubmitting(false);
     }
   }
   return (
@@ -597,18 +770,76 @@ function IssueItem({
       </div>
       <h3>{issue.title}</h3>
       <p>{issue.description}</p>
+      {issue.due_on && <p>计划处理日期 · {issue.due_on}</p>}
+      {isClosed && issue.verification_result && (
+        <p>验证结果 · {issue.verification_result}</p>
+      )}
       <div className="card-row">
         <RiskBadge value={issue.risk_level} />
-        {next && canWrite && canClose && (
-          <button className="button-small" onClick={() => void advance()}>
-            流转至 {statusLabel(next)}
-          </button>
-        )}
+        {next &&
+          canWrite &&
+          (next !== 'CLOSED' || canClose) &&
+          !decisionOpen && (
+            <button
+              className="button-small"
+              disabled={submitting}
+              onClick={() => {
+                if (requiresDecision) setDecisionOpen(true);
+                else void advance();
+              }}
+            >
+              {canReopen ? '重新打开' : `流转至 ${statusLabel(next)}`}
+            </button>
+          )}
         {next === 'CLOSED' && canWrite && !canClose && (
           <small>仅项目经理或售后主管可最终关闭</small>
         )}
       </div>
-      {error && <p className="form-error">{error}</p>}
+      {canWrite &&
+        decisionOpen &&
+        requiresDecision &&
+        (next !== 'CLOSED' || canClose) && (
+          <form
+            className="stack-form compact-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const reason = String(
+                new FormData(event.currentTarget).get('decision'),
+              ).trim();
+              if (!reason) {
+                setError(canReopen ? '请填写重开原因。' : '请填写验证结果。');
+                return;
+              }
+              void advance(reason);
+            }}
+          >
+            <label>
+              {canReopen ? '重开原因' : '验证结果'}
+              <textarea
+                name="decision"
+                rows={3}
+                maxLength={canReopen ? 1000 : 10000}
+                required
+              />
+            </label>
+            <button disabled={submitting}>
+              {canReopen ? '确认重开' : '确认关闭'}
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={submitting}
+              onClick={() => setDecisionOpen(false)}
+            >
+              取消
+            </button>
+          </form>
+        )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
     </article>
   );
 }

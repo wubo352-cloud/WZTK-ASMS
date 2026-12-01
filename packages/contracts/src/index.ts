@@ -164,6 +164,51 @@ export type ProjectListResponse = ApiSuccess<readonly ProjectSummary[]>;
 
 export type ProjectDetailResponse = ApiSuccess<ProjectDetail>;
 
+export type ProjectCustomerOption = ProjectDetail['customer'];
+
+export type ProjectUserOption = Pick<UserSummary, 'id' | 'display_name'>;
+
+export interface ProjectCreateOptions {
+  readonly customers: readonly ProjectCustomerOption[];
+  readonly managers: readonly ProjectUserOption[];
+}
+
+export type ProjectCreateOptionsResponse = ApiSuccess<ProjectCreateOptions>;
+
+export interface CreateProjectCustomerRequest {
+  readonly customer_code: string;
+  readonly name: string;
+}
+
+export type ProjectCustomerResponse = ApiSuccess<ProjectCustomerOption>;
+
+export type ProjectMemberOptionsResponse = ApiSuccess<
+  readonly ProjectUserOption[]
+>;
+
+export interface CreateProjectRequest {
+  readonly project_no: string;
+  readonly name: string;
+  readonly customer_id: string;
+  readonly manager_id: string;
+  readonly initial_stage_name: string;
+  readonly planned_end_on?: ISODate;
+  readonly description?: string;
+}
+
+export interface UpdateProjectStatusRequest {
+  readonly version: number;
+  readonly status: ProjectStatus;
+  readonly risk_level: RiskLevel;
+}
+
+export interface AddProjectStageRequest {
+  readonly name: string;
+  readonly planned_end_on?: ISODate;
+}
+
+export type ProjectStageResponse = ApiSuccess<ProjectStageSummary>;
+
 export interface ProjectMemberSummary {
   readonly id: string;
   readonly project_id: string;
@@ -173,6 +218,8 @@ export interface ProjectMemberSummary {
   readonly joined_on: ISODate;
   readonly left_on?: ISODate;
 }
+
+export type ProjectMemberResponse = ApiSuccess<ProjectMemberSummary>;
 
 export interface DailyReportSummary {
   readonly id: string;

@@ -479,6 +479,49 @@ textarea {
 .panel-heading h2 {
   margin: 0;
 }
+.project-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.project-list-actions label {
+  display: grid;
+  gap: 0.35rem;
+  flex: 1 1 12rem;
+}
+.project-create-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 1rem;
+  border-radius: 0.65rem;
+  background: #143c72;
+  color: #fff;
+  font-weight: 650;
+}
+.project-create-panel {
+  max-width: 44rem;
+}
+.project-management summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.project-management-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+  padding-top: 1rem;
+}
+.project-management-grid > * {
+  min-width: 0;
+  align-self: start;
+}
+.project-settings-list {
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
 .inline-create {
   margin: 1rem 0;
 }

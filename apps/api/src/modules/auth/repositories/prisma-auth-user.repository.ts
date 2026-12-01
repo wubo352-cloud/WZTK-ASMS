@@ -77,13 +77,7 @@ export class PrismaAuthUserRepository implements AuthUserRepository {
 
   async createSession(input: CreateSessionInput): Promise<AuthSessionRecord> {
     const session = await this.database.userSession.create({
-      data: {
-        user_id: input.userId,
-        refresh_token_hash: input.refreshTokenHash,
-        expires_at: input.expiresAt,
-        user_agent: input.userAgent,
-        ip_hash: input.ipHash,
-      },
+      data: sessionData(input),
       include: {
         user: {
           select: userSelect,
@@ -107,6 +101,29 @@ export class PrismaAuthUserRepository implements AuthUserRepository {
     });
 
     return session ? this.toSessionRecord(session) : null;
+  }
+
+  async rotateSession(
+    sessionId: string,
+    rotatedAt: Date,
+    successor: CreateSessionInput,
+  ): Promise<boolean> {
+    return this.database.$transaction(async (transaction) => {
+      const claimed = await transaction.userSession.updateMany({
+        where: {
+          id: sessionId,
+          user_id: successor.userId,
+          revoked_at: null,
+          expires_at: { gt: rotatedAt },
+          user: { status: 'ACTIVE', deleted_at: null },
+        },
+        data: { revoked_at: rotatedAt },
+      });
+      if (claimed.count !== 1) return false;
+
+      await transaction.userSession.create({ data: sessionData(successor) });
+      return true;
+    });
   }
 
   async revokeSession(sessionId: string, revokedAt: Date): Promise<void> {
@@ -150,4 +167,14 @@ export class PrismaAuthUserRepository implements AuthUserRepository {
       user: this.toUserRecord(session.user),
     };
   }
+}
+
+function sessionData(input: CreateSessionInput) {
+  return {
+    user_id: input.userId,
+    refresh_token_hash: input.refreshTokenHash,
+    expires_at: input.expiresAt,
+    user_agent: input.userAgent,
+    ip_hash: input.ipHash,
+  };
 }

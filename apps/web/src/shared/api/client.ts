@@ -1,6 +1,10 @@
 import type {
+  AccessTokenPayload,
+  AddProjectStageRequest,
   CreateDailyReportRequest,
   CreateIssueRequest,
+  CreateProjectCustomerRequest,
+  CreateProjectRequest,
   CurrentUserResponse,
   DailyReportListResponse,
   DailyReportResponse,
@@ -9,9 +13,15 @@ import type {
   IssueResponse,
   IssueTransitionRequest,
   LoginResponse,
+  ProjectCreateOptionsResponse,
+  ProjectCustomerResponse,
   ProjectDetailResponse,
   ProjectListResponse,
+  ProjectMemberOptionsResponse,
+  ProjectMemberResponse,
+  ProjectStageResponse,
   RefreshResponse,
+  UpdateProjectStatusRequest,
   UserSummary,
 } from '@wztk/contracts';
 import axios from 'axios';
@@ -23,8 +33,20 @@ const api = axios.create({
 });
 
 let accessToken: string | undefined;
+let accessExpiresAt = 0;
+let activeRefresh: Promise<void> | undefined;
+let signingOut = false;
+const sessionEvents = new EventTarget();
 
-api.interceptors.request.use((config) => {
+api.interceptors.request.use(async (config) => {
+  if (
+    !config.url?.startsWith('/auth/') &&
+    accessToken &&
+    Date.now() >= accessExpiresAt - 15000 &&
+    !signingOut
+  ) {
+    await refreshAccessToken();
+  }
   if (accessToken) {
     config.headers.Authorization = `Bearer ${accessToken}`;
   }
@@ -33,6 +55,39 @@ api.interceptors.request.use((config) => {
 
 export function clearAccessToken(): void {
   accessToken = undefined;
+  accessExpiresAt = 0;
+}
+
+export function observeSessionExpiry(onExpired: () => void): () => void {
+  sessionEvents.addEventListener('expired', onExpired);
+  return () => sessionEvents.removeEventListener('expired', onExpired);
+}
+
+function storeAccessToken(payload: AccessTokenPayload): void {
+  accessToken = payload.access_token;
+  accessExpiresAt = Date.now() + payload.expires_in * 1000;
+}
+
+function refreshAccessToken(): Promise<void> {
+  activeRefresh ??= api
+    .post<RefreshResponse>('/auth/refresh')
+    .then(({ data }) => storeAccessToken(data.data))
+    .catch((error: unknown) => {
+      if (
+        axios.isAxiosError(error) &&
+        error.response?.status === 401 &&
+        accessToken &&
+        !signingOut
+      ) {
+        clearAccessToken();
+        sessionEvents.dispatchEvent(new Event('expired'));
+      }
+      throw error;
+    })
+    .finally(() => {
+      activeRefresh = undefined;
+    });
+  return activeRefresh;
 }
 
 export async function login(
@@ -43,22 +98,24 @@ export async function login(
     login_name: loginName,
     password,
   });
-  accessToken = response.data.data.access_token;
+  storeAccessToken(response.data.data);
   return response.data.data.user;
 }
 
 export async function restoreSession(): Promise<UserSummary> {
-  const refresh = await api.post<RefreshResponse>('/auth/refresh');
-  accessToken = refresh.data.data.access_token;
+  await refreshAccessToken();
   const user = await api.get<CurrentUserResponse>('/users/me');
   return user.data.data;
 }
 
 export async function logout(): Promise<void> {
+  signingOut = true;
   try {
+    await activeRefresh?.catch(() => undefined);
     await api.post('/auth/logout');
   } finally {
     clearAccessToken();
+    signingOut = false;
   }
 }
 
@@ -69,6 +126,65 @@ export async function fetchProjects() {
 export async function fetchProject(projectId: string) {
   return (await api.get<ProjectDetailResponse>(`/projects/${projectId}`)).data
     .data;
+}
+
+export async function fetchProjectCreateOptions() {
+  return (
+    await api.get<ProjectCreateOptionsResponse>('/projects/create-options')
+  ).data.data;
+}
+
+export async function createProject(body: CreateProjectRequest) {
+  return (await api.post<ProjectDetailResponse>('/projects', body)).data.data;
+}
+
+export async function createProjectCustomer(
+  body: CreateProjectCustomerRequest,
+) {
+  return (
+    await api.post<ProjectCustomerResponse>('/projects/customer-options', body)
+  ).data.data;
+}
+
+export async function fetchProjectMemberOptions(projectId: string) {
+  return (
+    await api.get<ProjectMemberOptionsResponse>(
+      `/projects/${projectId}/member-options`,
+    )
+  ).data.data;
+}
+
+export async function addProjectMember(projectId: string, userId: string) {
+  return (
+    await api.put<ProjectMemberResponse>(
+      `/projects/${projectId}/members/${userId}`,
+    )
+  ).data.data;
+}
+
+export async function removeProjectMember(
+  projectId: string,
+  userId: string,
+): Promise<void> {
+  await api.delete(`/projects/${projectId}/members/${userId}`);
+}
+
+export async function addProjectStage(
+  projectId: string,
+  body: AddProjectStageRequest,
+) {
+  return (
+    await api.post<ProjectStageResponse>(`/projects/${projectId}/stages`, body)
+  ).data.data;
+}
+
+export async function updateProjectStatus(
+  projectId: string,
+  body: UpdateProjectStatusRequest,
+) {
+  return (
+    await api.patch<ProjectDetailResponse>(`/projects/${projectId}`, body)
+  ).data.data;
 }
 
 export async function fetchReports(projectId: string) {
