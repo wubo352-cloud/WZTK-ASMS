@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type {
   DashboardSummary,
+  IssueStatus,
+  ProjectStatus,
   ProjectSummary,
   UserSummary,
 } from '@wztk/contracts';
@@ -10,6 +12,8 @@ import { ProjectDataScopeService } from '../authorization/project-data-scope.ser
 import { dateOnly } from '../projects/projects.service';
 
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const REPORT_ACTIVITY_DAYS = 7;
 
 @Injectable()
 export class DashboardService {
@@ -27,69 +31,128 @@ export class DashboardService {
       'READ',
       now,
     );
-    const { start, end, businessDate } = shanghaiDay(now);
-    const [projects, todayReportTotal, openIssueTotal, overdueTaskTotal] =
-      await Promise.all([
-        this.database.project.findMany({
-          where: projectFilter,
-          orderBy: [{ risk_level: 'desc' }, { updated_at: 'desc' }],
-          select: {
-            id: true,
-            project_no: true,
-            name: true,
-            customer_id: true,
-            manager_id: true,
-            status: true,
-            risk_level: true,
-            planned_end_on: true,
-            version: true,
+    const businessDate = dateOnly(new Date(now.getTime() + SHANGHAI_OFFSET_MS));
+    const today = new Date(`${businessDate}T00:00:00.000Z`);
+    const firstDay = shiftDay(today, 1 - REPORT_ACTIVITY_DAYS);
+    const projectCountsQuery = this.database.project.groupBy({
+      by: ['status'],
+      where: projectFilter,
+      _count: { _all: true },
+    });
+    const riskProjectsQuery = this.database.project.findMany({
+      where: {
+        AND: [
+          projectFilter,
+          {
+            OR: [
+              { status: { in: ['RISK', 'ABNORMAL'] } },
+              { risk_level: { in: ['HIGH', 'CRITICAL'] } },
+            ],
           },
-        }),
-        this.database.dailyReport.count({
-          where: {
-            deleted_at: null,
-            report_date: { gte: start, lt: end },
-            project: projectFilter,
-          },
-        }),
-        this.database.issue.count({
-          where: {
-            deleted_at: null,
-            status: { not: 'CLOSED' },
-            project: projectFilter,
-          },
-        }),
-        this.database.task.count({
-          where: {
-            deleted_at: null,
-            due_on: { lt: start },
-            status: { notIn: ['DONE', 'CANCELLED'] },
-            project: projectFilter,
-          },
-        }),
-      ]);
+        ],
+      },
+      orderBy: [{ risk_level: 'desc' }, { updated_at: 'desc' }],
+      select: {
+        id: true,
+        project_no: true,
+        name: true,
+        customer_id: true,
+        manager_id: true,
+        status: true,
+        risk_level: true,
+        planned_end_on: true,
+        version: true,
+      },
+    });
+    const issueCountsQuery = this.database.issue.groupBy({
+      by: ['status'],
+      where: { deleted_at: null, project: projectFilter },
+      _count: { _all: true },
+    });
+    const reportCountsQuery = this.database.dailyReport.groupBy({
+      by: ['report_date'],
+      where: {
+        deleted_at: null,
+        report_date: { gte: firstDay, lt: shiftDay(today, 1) },
+        project: projectFilter,
+      },
+      _count: { _all: true },
+    });
+    const overdueTasksQuery = this.database.task.count({
+      where: {
+        deleted_at: null,
+        due_on: { lt: today },
+        status: { notIn: ['DONE', 'CANCELLED'] },
+        project: projectFilter,
+      },
+    });
+    const [
+      projectGroups,
+      riskProjects,
+      issueGroups,
+      reportGroups,
+      overdueTaskTotal,
+    ] = await this.database.$transaction(
+      [
+        projectCountsQuery,
+        riskProjectsQuery,
+        issueCountsQuery,
+        reportCountsQuery,
+        overdueTasksQuery,
+      ],
+      { isolationLevel: 'RepeatableRead' },
+    );
 
-    const summaries = projects.map(toSummary);
+    const projectCounts: Record<ProjectStatus, number> = {
+      NORMAL: 0,
+      RISK: 0,
+      ABNORMAL: 0,
+      COMPLETED: 0,
+      ARCHIVED: 0,
+    };
+    for (const group of projectGroups) {
+      projectCounts[group.status] = group._count._all;
+    }
+
+    const issueCounts: Record<IssueStatus, number> = {
+      OPEN: 0,
+      ANALYZING: 0,
+      RESOLVING: 0,
+      VERIFYING: 0,
+      CLOSED: 0,
+    };
+    for (const group of issueGroups) {
+      issueCounts[group.status] = group._count._all;
+    }
+
+    const reportsByDay = new Map(
+      reportGroups.map((group) => [
+        dateOnly(group.report_date),
+        group._count._all,
+      ]),
+    );
+    const reportActivity = Array.from(
+      { length: REPORT_ACTIVITY_DAYS },
+      (_, i) => {
+        const day = dateOnly(shiftDay(firstDay, i));
+        return { business_date: day, report_total: reportsByDay.get(day) ?? 0 };
+      },
+    );
+
     return {
       business_date: businessDate,
       timezone: 'Asia/Shanghai',
-      project_total: summaries.length,
-      normal_project_total: summaries.filter((item) => item.status === 'NORMAL')
-        .length,
-      risk_project_total: summaries.filter((item) => item.status === 'RISK')
-        .length,
-      abnormal_project_total: summaries.filter(
-        (item) => item.status === 'ABNORMAL',
-      ).length,
-      today_report_total: todayReportTotal,
-      open_issue_total: openIssueTotal,
+      project_total: sumCounts(projectCounts),
+      normal_project_total: projectCounts.NORMAL,
+      risk_project_total: projectCounts.RISK,
+      abnormal_project_total: projectCounts.ABNORMAL,
+      today_report_total: reportsByDay.get(businessDate) ?? 0,
+      open_issue_total: sumCounts(issueCounts) - issueCounts.CLOSED,
       overdue_task_total: overdueTaskTotal,
-      risk_projects: summaries.filter(
-        (item) =>
-          item.status === 'RISK' ||
-          item.status === 'ABNORMAL' ||
-          ['HIGH', 'CRITICAL'].includes(item.risk_level),
-      ),
+      project_status_counts: projectCounts,
+      issue_status_counts: issueCounts,
+      report_activity: reportActivity,
+      risk_projects: riskProjects.map(toSummary),
     };
   }
 }
@@ -120,13 +183,10 @@ function toSummary(project: {
   };
 }
 
-function shanghaiDay(value: Date) {
-  const shifted = new Date(value.getTime() + SHANGHAI_OFFSET_MS);
-  const businessDate = shifted.toISOString().slice(0, 10);
-  const start = new Date(`${businessDate}T00:00:00.000Z`);
-  return {
-    businessDate,
-    start,
-    end: new Date(start.getTime() + 24 * 60 * 60 * 1000),
-  };
+function shiftDay(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * DAY_MS);
+}
+
+function sumCounts(counts: Readonly<Record<string, number>>): number {
+  return Object.values(counts).reduce((total, value) => total + value, 0);
 }

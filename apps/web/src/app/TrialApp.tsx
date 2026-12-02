@@ -1,6 +1,5 @@
 import type {
   DailyReportSummary,
-  DashboardSummary,
   IssueCategory,
   IssueStatus,
   IssueSummary,
@@ -14,6 +13,7 @@ import type {
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   Link,
+  NavLink,
   Navigate,
   Route,
   Routes,
@@ -25,7 +25,6 @@ import {
   createIssue,
   createReport,
   errorMessage,
-  fetchDashboard,
   fetchIssues,
   fetchProject,
   fetchProjects,
@@ -36,6 +35,7 @@ import {
   restoreSession,
   transitionIssue,
 } from '../shared/api/client';
+import { DashboardPage } from './DashboardPage';
 import { issueCategories } from './issue-labels';
 import { IssueRegister } from './IssueRegister';
 import { CreateProjectPage, ProjectManagement } from './ProjectManagement';
@@ -167,6 +167,8 @@ function AuthenticatedShell({
   onSignedOut: () => void;
 }) {
   const navigate = useNavigate();
+  const canViewDashboard = user.role_code !== 'ENGINEER';
+  const homePath = canViewDashboard ? '/dashboard' : '/projects';
   const canCreateProject = ['SYSTEM_ADMIN', 'AFTER_SALES_SUPERVISOR'].includes(
     user.role_code,
   );
@@ -183,7 +185,7 @@ function AuthenticatedShell({
   return (
     <div className="workspace-shell">
       <header className="topbar">
-        <Link to="/projects" className="brand-link">
+        <Link to={homePath} className="brand-link">
           <span>W</span>
           <div>
             <strong>WZTK-ASMS</strong>
@@ -202,11 +204,9 @@ function AuthenticatedShell({
         </div>
       </header>
       <nav className="main-nav" aria-label="主导航">
-        <Link to="/projects">项目</Link>
-        <Link to="/issues">问题台账</Link>
-        {user.role_code !== 'ENGINEER' && (
-          <Link to="/dashboard">Dashboard</Link>
-        )}
+        {canViewDashboard && <NavLink to="/dashboard">首页</NavLink>}
+        <NavLink to="/projects">项目</NavLink>
+        <NavLink to="/issues">问题台账</NavLink>
       </nav>
       <main className="workspace-main">
         <Routes>
@@ -232,14 +232,14 @@ function AuthenticatedShell({
           <Route
             path="/dashboard"
             element={
-              user.role_code === 'ENGINEER' ? (
-                <Navigate to="/projects" replace />
-              ) : (
+              canViewDashboard ? (
                 <DashboardPage />
+              ) : (
+                <Navigate to="/projects" replace />
               )
             }
           />
-          <Route path="*" element={<Navigate to="/projects" replace />} />
+          <Route path="*" element={<Navigate to={homePath} replace />} />
         </Routes>
       </main>
     </div>
@@ -910,58 +910,6 @@ function IssueItem({
         </p>
       )}
     </article>
-  );
-}
-
-function DashboardPage() {
-  const [summary, setSummary] = useState<DashboardSummary>();
-  const [error, setError] = useState('');
-  useEffect(() => {
-    fetchDashboard()
-      .then(setSummary)
-      .catch((caught) => setError(errorMessage(caught)));
-  }, []);
-  if (error) return <ErrorBanner message={error} />;
-  if (!summary) return <div className="center-state">正在汇总 Dashboard…</div>;
-  return (
-    <>
-      <PageHeading
-        eyebrow={`${summary.business_date} · Asia/Shanghai`}
-        title="服务态势 Dashboard"
-        copy="所有指标均按当前账号的服务端项目范围汇总。"
-      />
-      <section className="metric-grid">
-        <Metric label="可见项目" value={`${summary.project_total}`} />
-        <Metric
-          label="风险项目"
-          value={`${summary.risk_project_total + summary.abnormal_project_total}`}
-        />
-        <Metric label="今日日报" value={`${summary.today_report_total}`} />
-        <Metric label="未关闭问题" value={`${summary.open_issue_total}`} />
-        <Metric label="逾期任务" value={`${summary.overdue_task_total}`} />
-      </section>
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <p className="eyebrow">需要关注</p>
-            <h2>风险项目</h2>
-          </div>
-        </div>
-        <div className="project-grid compact-grid">
-          {summary.risk_projects.map((project) => (
-            <Link
-              className="project-card"
-              key={project.id}
-              to={`/projects/${project.id}`}
-            >
-              <span className="code-chip">{project.project_no}</span>
-              <h3>{project.name}</h3>
-              <RiskBadge value={project.risk_level} />
-            </Link>
-          ))}
-        </div>
-      </section>
-    </>
   );
 }
 

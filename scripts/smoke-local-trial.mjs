@@ -14,6 +14,53 @@ const namedMemberDisplay = `虚构验收成员 ${projectNo.slice(-8)}`;
 const rootCause = '虚构原因：工位触发阈值设置偏低。';
 const solution = '虚构措施：调整触发阈值并复测。';
 const verificationResult = '模拟连续试运行通过，测试物料复核完成。';
+const projectStatuses = ['ABNORMAL', 'ARCHIVED', 'COMPLETED', 'NORMAL', 'RISK'];
+const issueStatuses = ['ANALYZING', 'CLOSED', 'OPEN', 'RESOLVING', 'VERIFYING'];
+
+function isCount(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function assertDashboardCharts(summary) {
+  const {
+    project_status_counts: projects,
+    issue_status_counts: issues,
+    report_activity: activity,
+  } = summary;
+  assert.equal(summary.timezone, 'Asia/Shanghai');
+  assert.deepEqual(Object.keys(projects).sort(), projectStatuses);
+  assert.deepEqual(Object.keys(issues).sort(), issueStatuses);
+  const projectCounts = Object.values(projects);
+  const issueCounts = Object.values(issues);
+  assert.ok(projectCounts.every(isCount));
+  assert.ok(issueCounts.every(isCount));
+  assert.equal(
+    projectCounts.reduce((total, count) => total + count, 0),
+    summary.project_total,
+  );
+  assert.equal(projects.NORMAL, summary.normal_project_total);
+  assert.equal(projects.RISK, summary.risk_project_total);
+  assert.equal(projects.ABNORMAL, summary.abnormal_project_total);
+  assert.equal(
+    issueCounts.reduce((total, count) => total + count, 0) - issues.CLOSED,
+    summary.open_issue_total,
+  );
+
+  assert.ok(Array.isArray(activity));
+  assert.equal(activity.length, 7);
+  const businessDate = new Date(`${summary.business_date}T00:00:00.000Z`);
+  const expectedDates = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(businessDate);
+    date.setUTCDate(date.getUTCDate() + index - 6);
+    return date.toISOString().slice(0, 10);
+  });
+  assert.deepEqual(
+    activity.map((entry) => entry.business_date),
+    expectedDates,
+  );
+  assert.ok(activity.every((entry) => isCount(entry.report_total)));
+  assert.equal(activity.at(-1).report_total, summary.today_report_total);
+}
 
 async function request(path, status, { method = 'GET', session, body } = {}) {
   const headers = new Headers({ accept: 'application/json' });
@@ -126,6 +173,7 @@ async function runBusinessFlow(sessions) {
   );
 
   const before = await request('/dashboard', 200, { session: supervisor });
+  assertDashboardCharts(before);
   const options = await request('/projects/create-options', 200, {
     session: supervisor,
   });
@@ -269,6 +317,13 @@ async function runBusinessFlow(sessions) {
     },
   });
   assert.equal(issue.status, 'OPEN');
+  const withOpenIssue = await request('/dashboard', 200, {
+    session: supervisor,
+  });
+  assert.equal(
+    withOpenIssue.issue_status_counts.OPEN,
+    before.issue_status_counts.OPEN + 1,
+  );
   const transitionUrl = `${issueUrl}/${issue.id}/transition`;
   for (const toStatus of ['ANALYZING', 'RESOLVING', 'VERIFYING']) {
     issue = await request(transitionUrl, 200, {
@@ -341,14 +396,48 @@ async function runBusinessFlow(sessions) {
 
   await request('/dashboard', 403, { session: engineer });
   const after = await request('/dashboard', 200, { session: executive });
+  assertDashboardCharts(after);
   assert.equal(after.project_total, before.project_total + 1);
+  assert.equal(
+    after.project_status_counts.RISK,
+    before.project_status_counts.RISK + 1,
+  );
   assert.equal(after.open_issue_total, before.open_issue_total);
+  assert.equal(after.issue_status_counts.OPEN, before.issue_status_counts.OPEN);
+  assert.equal(
+    after.issue_status_counts.CLOSED,
+    before.issue_status_counts.CLOSED + 1,
+  );
+  const submittedDay = after.report_activity.find(
+    (entry) => entry.business_date === reportBody.report_date,
+  );
+  assert.equal(submittedDay?.report_total, before.today_report_total + 1);
   if (after.business_date === before.business_date) {
     assert.equal(after.today_report_total, before.today_report_total + 1);
   }
   assert.ok(after.risk_projects.some((item) => item.id === project.id));
+  const scopedDashboard = await request('/dashboard', 200, {
+    session: manager,
+  });
+  const scopedProjects = await request('/projects', 200, { session: manager });
+  const scopedIssues = await request('/issues/register', 200, {
+    session: manager,
+  });
+  assertDashboardCharts(scopedDashboard);
+  for (const status of projectStatuses) {
+    assert.equal(
+      scopedDashboard.project_status_counts[status],
+      scopedProjects.filter((item) => item.status === status).length,
+    );
+  }
+  for (const status of issueStatuses) {
+    assert.equal(
+      scopedDashboard.issue_status_counts[status],
+      scopedIssues.filter((item) => item.status === status).length,
+    );
+  }
   console.log(
-    '新建客户、项目开通、按姓名添加成员、成员移除与恢复、日报、问题闭环与台账、Dashboard 检查通过。',
+    '客户、项目、成员、日报、问题闭环与台账、看板图表和数据范围检查通过。',
   );
 
   return {

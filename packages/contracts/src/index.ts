@@ -342,6 +342,12 @@ export interface DashboardSummary {
   readonly today_report_total: number;
   readonly open_issue_total: number;
   readonly overdue_task_total: number;
+  readonly project_status_counts: Readonly<Record<ProjectStatus, number>>;
+  readonly issue_status_counts: Readonly<Record<IssueStatus, number>>;
+  readonly report_activity: readonly {
+    readonly business_date: ISODate;
+    readonly report_total: number;
+  }[];
   readonly risk_projects: readonly ProjectSummary[];
 }
 

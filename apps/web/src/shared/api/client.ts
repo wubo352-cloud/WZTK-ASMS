@@ -249,8 +249,8 @@ export async function transitionIssue(
   ).data.data;
 }
 
-export async function fetchDashboard() {
-  return (await api.get<DashboardResponse>('/dashboard')).data.data;
+export async function fetchDashboard(signal?: AbortSignal) {
+  return (await api.get<DashboardResponse>('/dashboard', { signal })).data.data;
 }
 
 export function errorMessage(error: unknown): string {

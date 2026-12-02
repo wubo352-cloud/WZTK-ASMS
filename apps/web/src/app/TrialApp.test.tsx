@@ -1,6 +1,16 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ProjectDetail, UserSummary } from '@wztk/contracts';
+import type {
+  DashboardSummary,
+  ProjectDetail,
+  UserSummary,
+} from '@wztk/contracts';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,6 +18,7 @@ import { TrialApp } from './TrialApp';
 
 const api = vi.hoisted(() => ({
   restoreSession: vi.fn(),
+  fetchDashboard: vi.fn<() => Promise<DashboardSummary>>(),
   fetchProjects: vi.fn(),
   fetchProject: vi.fn(),
   fetchProjectMemberOptions: vi.fn(),
@@ -50,10 +61,47 @@ const project: ProjectDetail = {
   stages: [{ id: 's1', sequence: 1, name: '试用阶段', status: 'IN_PROGRESS' }],
 };
 
-describe('TrialApp local forms', () => {
+const dashboard: DashboardSummary = {
+  business_date: '2026-12-02',
+  timezone: 'Asia/Shanghai',
+  project_total: 35,
+  normal_project_total: 9,
+  risk_project_total: 8,
+  abnormal_project_total: 7,
+  today_report_total: 31,
+  open_issue_total: 36,
+  overdue_task_total: 3,
+  risk_projects: [project],
+  project_status_counts: {
+    NORMAL: 9,
+    RISK: 8,
+    ABNORMAL: 7,
+    COMPLETED: 6,
+    ARCHIVED: 5,
+  },
+  issue_status_counts: {
+    OPEN: 11,
+    ANALYZING: 0,
+    RESOLVING: 13,
+    VERIFYING: 12,
+    CLOSED: 14,
+  },
+  report_activity: [
+    { business_date: '2026-11-26', report_total: 19 },
+    { business_date: '2026-11-27', report_total: 0 },
+    { business_date: '2026-11-28', report_total: 4 },
+    { business_date: '2026-11-29', report_total: 0 },
+    { business_date: '2026-11-30', report_total: 2 },
+    { business_date: '2026-12-01', report_total: 11 },
+    { business_date: '2026-12-02', report_total: 31 },
+  ],
+};
+
+describe('TrialApp', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.restoreSession.mockResolvedValue(manager);
+    api.fetchDashboard.mockResolvedValue(dashboard);
     api.fetchProjects.mockResolvedValue([project]);
     api.fetchProject.mockResolvedValue(project);
     api.fetchProjectMemberOptions.mockResolvedValue([]);
@@ -68,13 +116,79 @@ describe('TrialApp local forms', () => {
 
   afterEach(() => cleanup());
 
-  function showProject() {
+  function showApp(entry: string) {
     return render(
-      <MemoryRouter initialEntries={['/projects/p1']}>
+      <MemoryRouter initialEntries={[entry]}>
         <TrialApp />
       </MemoryRouter>,
     );
   }
+
+  function showProject() {
+    return showApp('/projects/p1');
+  }
+
+  it('opens the executive home and displays the project, issue, and report values from the API', async () => {
+    api.restoreSession.mockResolvedValue({
+      ...manager,
+      role_code: 'EXECUTIVE_VIEWER',
+    });
+    showApp('/');
+
+    expect(
+      await screen.findByRole('heading', { name: '经营看板' }),
+    ).toBeVisible();
+    expect(api.fetchDashboard).toHaveBeenCalledOnce();
+    expect(screen.getByRole('link', { name: '首页' })).toHaveAttribute(
+      'href',
+      '/dashboard',
+    );
+
+    const projects = within(
+      await screen.findByRole('region', { name: '项目状态分布' }),
+    );
+    expect(projects.getByText('9')).toBeVisible();
+    expect(projects.getByText('5')).toBeVisible();
+
+    const issues = within(screen.getByRole('region', { name: '问题处理进度' }));
+    expect(issues.getByText('14')).toBeVisible();
+    expect(issues.getByText('12')).toBeVisible();
+
+    const reports = within(screen.getByRole('region', { name: '近7天日报' }));
+    expect(reports.getByText('19')).toBeVisible();
+    expect(reports.getByText('31')).toBeVisible();
+
+    const attention = within(
+      screen.getByRole('region', { name: '重点关注项目' }),
+    );
+    expect(
+      attention.getByRole('link', { name: /虚构试用项目/ }),
+    ).toHaveAttribute('href', '/projects/p1');
+  });
+
+  it.each([
+    'SYSTEM_ADMIN',
+    'AFTER_SALES_SUPERVISOR',
+    'PROJECT_MANAGER',
+  ] as const)('opens the dashboard home for %s', async (role_code) => {
+    api.restoreSession.mockResolvedValue({ ...manager, role_code });
+    showApp('/');
+
+    expect(
+      await screen.findByRole('heading', { name: '经营看板' }),
+    ).toBeVisible();
+    expect(api.fetchDashboard).toHaveBeenCalledOnce();
+  });
+
+  it('shows a dashboard request failure to the signed-in user', async () => {
+    api.fetchDashboard.mockRejectedValueOnce(new Error('connection lost'));
+    showApp('/dashboard');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('提交失败');
+    expect(
+      screen.queryByRole('link', { name: /虚构试用项目/ }),
+    ).not.toBeInTheDocument();
+  });
 
   it('records the entered name in the roster without enabling a login', async () => {
     api.fetchProject.mockResolvedValueOnce(project).mockResolvedValue({
@@ -175,16 +289,22 @@ describe('TrialApp local forms', () => {
     expect(screen.queryByText('提交失败')).toBeNull();
   });
 
-  it('does not offer an engineer the Dashboard route', async () => {
-    api.restoreSession.mockResolvedValue({
-      ...manager,
-      role_code: 'ENGINEER',
-    });
-    showProject();
-    await screen.findByRole('heading', { name: project.name });
+  it.each(['/', '/dashboard'])(
+    'opens the project list for an engineer at %s',
+    async (entry) => {
+      api.restoreSession.mockResolvedValue({
+        ...manager,
+        role_code: 'ENGINEER',
+      });
+      showApp(entry);
+      expect(
+        await screen.findByRole('heading', { name: '我的项目' }),
+      ).toBeVisible();
 
-    expect(screen.queryByRole('link', { name: 'Dashboard' })).toBeNull();
-  });
+      expect(screen.queryByRole('link', { name: '首页' })).toBeNull();
+      expect(api.fetchDashboard).not.toHaveBeenCalled();
+    },
+  );
 
   it('reuses the same request identifier when retrying an unchanged report', async () => {
     api.createReport.mockRejectedValueOnce(new Error('connection lost'));

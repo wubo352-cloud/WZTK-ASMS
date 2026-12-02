@@ -301,6 +301,24 @@ const dashboard = {
   open_issue_total: 1,
   overdue_task_total: 1,
   risk_projects: [project],
+  project_status_counts: {
+    NORMAL: 0,
+    RISK: 1,
+    ABNORMAL: 0,
+    COMPLETED: 0,
+    ARCHIVED: 0,
+  },
+  issue_status_counts: {
+    OPEN: 0,
+    ANALYZING: 0,
+    RESOLVING: 0,
+    VERIFYING: 1,
+    CLOSED: 0,
+  },
+  report_activity: Array.from({ length: 7 }, (_, offset) => ({
+    business_date: `2026-09-${String(6 + offset).padStart(2, '0')}`,
+    report_total: offset === 6 ? 1 : 0,
+  })),
 };
 
 await main();
