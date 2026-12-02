@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage, fetchIssueRegister } from '../shared/api/client';
 import { issueCategories } from './issue-labels';
 import { downloadIssueRegisterCsv } from './issue-register-export';
+import './issue-register-queue.css';
 
 const statuses: Record<IssueStatus, string> = {
   OPEN: '待分析',
@@ -40,9 +41,47 @@ const localDate = new Intl.DateTimeFormat('sv-SE', {
 
 const pageSize = 25;
 const emptyValue = '—';
+const quickFilters = [
+  { value: 'all', label: '全部' },
+  { value: 'mine', label: '我的待处理' },
+  { value: 'unassigned', label: '未分派' },
+  { value: 'today', label: '今日到期' },
+  { value: 'overdue', label: '已逾期' },
+  { value: 'verifying', label: '待验证' },
+] as const;
+
+type QuickFilter = (typeof quickFilters)[number]['value'];
 
 function formatDateTime(value?: string): string {
   return value ? localTime.format(new Date(value)) : '';
+}
+
+function matchesQuickFilter(
+  row: IssueRegisterRow,
+  filter: QuickFilter,
+  userId: string,
+  today: string,
+): boolean {
+  if (filter === 'all') return true;
+  if (row.status === 'CLOSED') return false;
+
+  switch (filter) {
+    case 'mine':
+      return row.owner_id === userId;
+    case 'unassigned':
+      return !row.owner_id && !row.owner_name;
+    case 'today':
+      return row.due_on === today;
+    case 'overdue':
+      return row.due_on !== undefined && row.due_on < today;
+    case 'verifying':
+      return row.status === 'VERIFYING';
+  }
+}
+
+function issuePath(row: IssueRegisterRow): string {
+  const issueId = encodeURIComponent(row.id);
+  return `/projects/${encodeURIComponent(row.project_id)}?issue=${issueId}#issue-${issueId}`;
 }
 
 function exportRows(rows: readonly IssueRegisterRow[]) {
@@ -88,7 +127,7 @@ function exportRows(rows: readonly IssueRegisterRow[]) {
   ];
 }
 
-export function IssueRegister() {
+export function IssueRegister({ userId }: { userId: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const projectId = searchParams.get('project') ?? '';
   const [rows, setRows] = useState<readonly IssueRegisterRow[]>();
@@ -96,6 +135,7 @@ export function IssueRegister() {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [keyword, setKeyword] = useState('');
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [status, setStatus] = useState('');
   const [risk, setRisk] = useState('');
   const [category, setCategory] = useState('');
@@ -129,6 +169,7 @@ export function IssueRegister() {
   }, [exportOpen]);
 
   const query = keyword.trim().toLocaleLowerCase();
+  const today = localDate.format(new Date());
   const projects = new Map(
     (rows ?? []).map((row) => [
       row.project_id,
@@ -140,6 +181,7 @@ export function IssueRegister() {
   );
   const matchingRows = (rows ?? []).filter(
     (row) =>
+      matchesQuickFilter(row, quickFilter, userId, today) &&
       (!status ||
         (status === 'UNCLOSED'
           ? row.status !== 'CLOSED'
@@ -202,6 +244,26 @@ export function IssueRegister() {
         <p>项目中登记的问题自动汇总，已关闭的记录也会保留。</p>
       </header>
       <section className="panel issue-register" aria-label="问题汇总与复盘">
+        <div
+          className="issue-queue-shortcuts"
+          role="group"
+          aria-label="问题快捷筛选"
+        >
+          {quickFilters.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              className={quickFilter === value ? '' : 'button-secondary'}
+              aria-pressed={quickFilter === value}
+              onClick={() => {
+                setQuickFilter(value);
+                setPage(1);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="issue-register-filters">
           <label>
             搜索问题
@@ -332,7 +394,9 @@ export function IssueRegister() {
             <h2 id="issue-export-title" ref={exportTitle} tabIndex={-1}>
               选择导出项目
             </h2>
-            <p>导出保留当前搜索、状态、风险和类别条件，项目范围以勾选为准。</p>
+            <p>
+              导出保留当前快捷筛选、搜索、状态、风险和类别条件，项目范围以勾选为准。
+            </p>
             {exportOptions.length > 0 ? (
               <>
                 <div className="issue-export-actions">
@@ -424,6 +488,15 @@ export function IssueRegister() {
         )}
         {filtered.length > 0 && (
           <>
+            <ul
+              className="issue-queue-cards"
+              role="list"
+              aria-label="问题待办列表"
+            >
+              {visibleRows.map((row) => (
+                <RegisterCard key={row.id} row={row} today={today} />
+              ))}
+            </ul>
             <div
               className="issue-register-scroll"
               role="region"
@@ -490,7 +563,9 @@ function RegisterRow({ row }: { row: IssueRegisterRow }) {
   return (
     <tr>
       <th scope="row">
-        <div>{row.title}</div>
+        <div>
+          <Link to={issuePath(row)}>{row.title}</Link>
+        </div>
         <small>{row.issue_no}</small>
         <details className="issue-register-details">
           <summary aria-label={`复盘明细 ${row.issue_no}`}>复盘明细</summary>
@@ -534,5 +609,46 @@ function RegisterRow({ row }: { row: IssueRegisterRow }) {
         {formatDateTime(row.closed_at) || emptyValue}
       </td>
     </tr>
+  );
+}
+
+function RegisterCard({
+  row,
+  today,
+}: {
+  row: IssueRegisterRow;
+  today: string;
+}) {
+  const overdue = matchesQuickFilter(row, 'overdue', '', today);
+  return (
+    <li className="issue-queue-card">
+      <div className="issue-queue-card-heading">
+        <div>
+          <p>
+            {row.issue_no} · {row.project_no}
+          </p>
+          <h2>
+            <Link to={issuePath(row)}>{row.title}</Link>
+          </h2>
+        </div>
+        <span className={`status-badge status-${row.status.toLowerCase()}`}>
+          {statuses[row.status]}
+        </span>
+      </div>
+      <p className="issue-queue-card-project">{row.project_name}</p>
+      <dl className="issue-queue-card-meta">
+        <div>
+          <dt>负责人</dt>
+          <dd>{row.owner_name || '未分派'}</dd>
+        </div>
+        <div>
+          <dt>计划处理日期</dt>
+          <dd className={overdue ? 'issue-queue-overdue' : undefined}>
+            {row.due_on ?? '未设置'}
+            {overdue && ' · 已逾期'}
+          </dd>
+        </div>
+      </dl>
+    </li>
   );
 }

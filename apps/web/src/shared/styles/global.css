@@ -736,6 +736,43 @@ textarea {
   padding: 0.42rem 0.68rem;
   font-size: 0.75rem;
 }
+
+.workflow-target {
+  scroll-margin-top: 90px;
+}
+
+.workflow-note {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f0f5fb;
+}
+
+.workflow-actions {
+  margin-top: 10px;
+}
+
+.workflow-actions > summary {
+  min-height: 36px;
+  align-content: center;
+  color: var(--primary-dark, #124a80);
+  cursor: pointer;
+}
+
+.workflow-links {
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
+}
+
+.workflow-links > li + li {
+  margin-top: 6px;
+}
+
+.workflow-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
 .error-banner {
   display: flex;
   flex-wrap: wrap;

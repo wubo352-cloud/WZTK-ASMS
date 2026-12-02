@@ -32,6 +32,7 @@ const resolved: IssueRegisterRow = {
   risk_level: 'HIGH',
   status: 'CLOSED',
   reporter_name: '虚构记录人',
+  owner_id: 'my-account',
   owner_name: '虚构工程师',
   discovered_at: '2026-12-02T02:01:00Z',
   created_at: '2026-12-02T02:01:00Z',
@@ -54,6 +55,7 @@ const pending: IssueRegisterRow = {
   category: 'SOFTWARE',
   risk_level: 'MEDIUM',
   status: 'OPEN',
+  owner_id: 'another-account',
   closed_at: undefined,
   root_cause: undefined,
   solution: undefined,
@@ -73,7 +75,7 @@ const anotherProject: IssueRegisterRow = {
 function showRegister(entry = '/issues') {
   return render(
     <MemoryRouter initialEntries={[entry]}>
-      <IssueRegister />
+      <IssueRegister userId="my-account" />
     </MemoryRouter>,
   );
 }
@@ -94,7 +96,10 @@ describe('IssueRegister', () => {
     fixtures.fetch.mockReset().mockResolvedValue([resolved, pending]);
     fixtures.download.mockReset();
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
   it('includes closed and open records and displays the retained resolution fields', async () => {
     const user = userEvent.setup();
@@ -102,9 +107,85 @@ describe('IssueRegister', () => {
     const table = await screen.findByRole('table');
     expect(within(table).getByText('上料定位偏移')).toBeVisible();
     expect(within(table).getByText('扫码等待超时')).toBeVisible();
+    expect(
+      within(table).getByRole('link', { name: '扫码等待超时' }),
+    ).toHaveAttribute(
+      'href',
+      '/projects/project-2?issue=issue-2#issue-issue-2',
+    );
     await user.click(within(table).getByLabelText('复盘明细 ISS-001'));
     expect(within(table).getByText('更换工装后基准未重新标定')).toBeVisible();
     expect(within(table).getByText('复测尺寸合格')).toBeVisible();
+  });
+
+  it('combines Shanghai-date work filters with the current CSV export', async () => {
+    vi.setSystemTime(new Date('2026-12-02T16:30:00Z'));
+    const user = userEvent.setup();
+    fixtures.fetch.mockResolvedValue([
+      resolved,
+      {
+        ...pending,
+        id: 'today',
+        issue_no: 'ISS-TODAY',
+        title: '本人今日到期',
+        owner_id: 'my-account',
+        due_on: '2026-12-03',
+      },
+      {
+        ...pending,
+        id: 'unassigned',
+        issue_no: 'ISS-UNASSIGNED',
+        title: '未分派且逾期',
+        owner_id: undefined,
+        owner_name: undefined,
+        due_on: '2026-12-02',
+      },
+      {
+        ...pending,
+        id: 'verify-other',
+        issue_no: 'ISS-VERIFY',
+        title: '同名同事待验证',
+        status: 'VERIFYING',
+        due_on: '2026-12-04',
+      },
+    ]);
+    const view = showRegister();
+    const table = within(await screen.findByRole('table'));
+    const shortcuts = within(
+      screen.getByRole('group', { name: '问题快捷筛选' }),
+    );
+    expect(table.getByText('ISS-001')).toBeVisible();
+
+    for (const [filter, included] of [
+      ['我的待处理', 'ISS-TODAY'],
+      ['未分派', 'ISS-UNASSIGNED'],
+      ['今日到期', 'ISS-TODAY'],
+      ['已逾期', 'ISS-UNASSIGNED'],
+      ['待验证', 'ISS-VERIFY'],
+    ] as const) {
+      const button = shortcuts.getByRole('button', {
+        name: new RegExp(`^${filter}$`),
+      });
+      await user.click(button);
+      expect(button).toHaveAttribute('aria-pressed', 'true');
+      expect(table.getByText(included)).toBeVisible();
+      expect(table.getAllByRole('row')).toHaveLength(2);
+    }
+
+    await user.click(shortcuts.getByRole('button', { name: '今日到期' }));
+    const cardList = view.container.querySelector('.issue-queue-cards');
+    expect(cardList?.textContent).toContain('虚构工程师');
+    expect(cardList?.textContent).toContain('2026-12-03');
+    expect(cardList?.textContent).toContain('待分析');
+    expect(cardList?.querySelector('a')).toHaveAttribute(
+      'href',
+      '/projects/project-2?issue=today#issue-today',
+    );
+    const picker = await openExportPicker(user);
+    expect(picker.queryByRole('checkbox', { name: /LOCAL-001/ })).toBeNull();
+    await user.click(picker.getByRole('checkbox', { name: /LOCAL-002/ }));
+    await user.click(picker.getByRole('button', { name: '确认导出' }));
+    expect(downloadedRows().map((row) => row[2])).toEqual(['ISS-TODAY']);
   });
 
   it('requires the user to pick a project and exports only that project', async () => {

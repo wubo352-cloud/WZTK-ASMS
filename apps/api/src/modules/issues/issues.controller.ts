@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import type {
   CreateIssueRequest,
+  IssueAssignmentRequest,
+  IssueHistoryResponse,
   IssueListResponse,
   IssueRegisterResponse,
   IssueResponse,
@@ -66,6 +68,33 @@ export class IssuesController {
   ): Promise<IssueResponse> {
     return {
       data: await this.issues.create(request.user!, projectId, body),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Get(':issueId/history')
+  @RequirePermission(PermissionCodes.ISSUE_READ)
+  async history(
+    @Param('projectId') projectId: string,
+    @Param('issueId') issueId: string,
+    @Req() request: RequestWithContext,
+  ): Promise<IssueHistoryResponse> {
+    return {
+      data: await this.issues.history(request.user!, projectId, issueId),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Patch(':issueId/assignment')
+  @RequirePermission(PermissionCodes.ISSUE_TRANSITION)
+  async assign(
+    @Param('projectId') projectId: string,
+    @Param('issueId') issueId: string,
+    @Body() body: IssueAssignmentRequest,
+    @Req() request: RequestWithContext,
+  ): Promise<IssueResponse> {
+    return {
+      data: await this.issues.assign(request.user!, projectId, issueId, body),
       meta: { request_id: request.requestId ?? 'missing-request-id' },
     };
   }

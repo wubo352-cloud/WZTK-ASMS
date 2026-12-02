@@ -27,7 +27,10 @@ const api = vi.hoisted(() => ({
   fetchReports: vi.fn(),
   fetchIssues: vi.fn(),
   createReport: vi.fn(),
+  addReportIssue: vi.fn(),
   createIssue: vi.fn(),
+  assignIssue: vi.fn(),
+  fetchIssueHistory: vi.fn(),
   transitionIssue: vi.fn(),
 }));
 
@@ -99,6 +102,7 @@ const dashboard: DashboardSummary = {
 
 describe('TrialApp', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     vi.clearAllMocks();
     api.restoreSession.mockResolvedValue(manager);
     api.fetchDashboard.mockResolvedValue(dashboard);
@@ -111,6 +115,8 @@ describe('TrialApp', () => {
     api.fetchIssues.mockResolvedValue([]);
     api.createReport.mockResolvedValue({ id: 'r1' });
     api.createIssue.mockResolvedValue({ id: 'i1' });
+    api.assignIssue.mockResolvedValue({ id: 'i1' });
+    api.fetchIssueHistory.mockResolvedValue([]);
     api.transitionIssue.mockResolvedValue({ id: 'i1' });
   });
 
@@ -289,6 +295,35 @@ describe('TrialApp', () => {
     expect(screen.queryByText('提交失败')).toBeNull();
   });
 
+  it('creates an issue linked to the just-submitted report without asking for its description again', async () => {
+    api.createReport.mockResolvedValue({
+      id: 'r1',
+      stage_id: 's1',
+      report_date: '2026-12-02',
+      content: '上料工位误检',
+    });
+    const user = userEvent.setup();
+    showProject();
+    await user.click(await screen.findByRole('button', { name: '+ 新建日报' }));
+    await user.type(screen.getByLabelText('今日工作'), '上料工位误检');
+    await user.type(screen.getByLabelText('明日计划'), '复核工位');
+    await user.click(screen.getByRole('checkbox', { name: '存在问题' }));
+    await user.click(
+      screen.getByRole('button', { name: '提交日报并继续录入问题' }),
+    );
+    const title = await screen.findByLabelText('问题标题');
+    expect(screen.getByLabelText('问题描述')).toHaveValue('上料工位误检');
+    await user.type(title, '上料误检');
+    await user.click(screen.getByRole('button', { name: '提交问题' }));
+    expect(api.createIssue).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({
+        daily_report_id: 'r1',
+        description: '上料工位误检',
+      }),
+    );
+  });
+
   it.each(['/', '/dashboard'])(
     'opens the project list for an engineer at %s',
     async (entry) => {
@@ -369,6 +404,35 @@ describe('TrialApp', () => {
       to_status: 'CLOSED',
       version: 4,
       verification_result: '复检通过，记录已保存',
+    });
+  });
+
+  it('lets the project leader return a failed retest for correction without closing the issue', async () => {
+    api.fetchIssues.mockResolvedValue([
+      {
+        id: 'i1',
+        issue_no: 'LOCAL-ISS-001',
+        title: '试用问题',
+        description: '仅供试用',
+        status: 'VERIFYING',
+        risk_level: 'LOW',
+        version: 4,
+      },
+    ]);
+    const user = userEvent.setup();
+    showProject();
+    await user.click(
+      await screen.findByRole('button', { name: '复测未通过，退回处理' }),
+    );
+    await user.type(
+      screen.getByLabelText('复测条件与失败结果'),
+      '连续试运行中重新出现误检',
+    );
+    await user.click(screen.getByRole('button', { name: '确认退回处理' }));
+    expect(api.transitionIssue).toHaveBeenCalledWith('p1', 'i1', {
+      to_status: 'RESOLVING',
+      version: 4,
+      verification_result: '连续试运行中重新出现误检',
     });
   });
 

@@ -9,12 +9,18 @@ const NEXT_STATUS: Readonly<Record<IssueStatus, readonly IssueStatus[]>> = {
   OPEN: ['ANALYZING'],
   ANALYZING: ['RESOLVING'],
   RESOLVING: ['VERIFYING'],
-  VERIFYING: ['CLOSED'],
+  VERIFYING: ['CLOSED', 'RESOLVING'],
   CLOSED: ['OPEN'],
 };
 
 @Injectable()
 export class IssueTransitionPolicy {
+  assertCanAssign(role: RoleCode): void {
+    if (!['AFTER_SALES_SUPERVISOR', 'PROJECT_MANAGER'].includes(role)) {
+      this.deny();
+    }
+  }
+
   assertAllowed(
     role: RoleCode,
     fromStatus: IssueStatus,
@@ -29,11 +35,8 @@ export class IssueTransitionPolicy {
         message: `不允许从 ${fromStatus} 流转到 ${toStatus}`,
       });
     }
-    if (
-      toStatus === 'CLOSED' &&
-      !['AFTER_SALES_SUPERVISOR', 'PROJECT_MANAGER'].includes(role)
-    ) {
-      this.deny();
+    if (fromStatus === 'VERIFYING') {
+      this.assertCanAssign(role);
     }
     if (fromStatus === 'CLOSED' && role !== 'AFTER_SALES_SUPERVISOR') {
       this.deny();

@@ -228,11 +228,19 @@ export interface ProjectMemberSummary {
 
 export type ProjectMemberResponse = ApiSuccess<ProjectMemberSummary>;
 
+export interface DailyReportIssueSummary {
+  readonly id: string;
+  readonly issue_no: string;
+  readonly title: string;
+  readonly status: IssueStatus;
+}
+
 export interface DailyReportSummary {
   readonly id: string;
   readonly project_id: string;
   readonly stage_id: string;
   readonly author_id: string;
+  readonly author_display_name?: string;
   readonly report_date: ISODate;
   readonly work_type: ReportWorkType;
   readonly content: string;
@@ -241,6 +249,7 @@ export interface DailyReportSummary {
   readonly customer_feedback?: string;
   readonly tomorrow_plan: string;
   readonly submitted_at: ISODateTime;
+  readonly linked_issues?: readonly DailyReportIssueSummary[];
   readonly version: number;
 }
 
@@ -255,6 +264,7 @@ export interface CreateDailyReportRequest {
   readonly customer_feedback?: string;
   readonly tomorrow_plan: string;
   readonly client_request_id: string;
+  readonly issue_ids?: readonly string[];
 }
 
 export type DailyReportListResponse = ApiSuccess<readonly DailyReportSummary[]>;
@@ -273,14 +283,17 @@ export interface IssueSummary {
   readonly category: IssueCategory;
   readonly risk_level: RiskLevel;
   readonly due_on?: ISODate;
+  readonly next_step?: string;
   readonly root_cause?: string;
   readonly solution?: string;
   readonly verification_result?: string;
   readonly version: number;
+  readonly latest_event?: IssueHistoryEvent;
 }
 
 export interface CreateIssueRequest {
   readonly project_id: string;
+  readonly daily_report_id?: string;
   readonly owner_id?: string;
   readonly title: string;
   readonly description: string;
@@ -303,9 +316,32 @@ export interface IssueTransitionRequest {
   readonly comment?: string;
 }
 
+export interface IssueAssignmentRequest {
+  readonly owner_id: string;
+  readonly due_on: ISODate;
+  readonly next_step: string;
+  readonly reason: string;
+  readonly version: number;
+}
+
+export interface IssueHistoryEvent {
+  readonly id: string;
+  readonly action:
+    'CREATE' | 'ASSIGN' | 'TRANSITION' | 'VERIFY_FAILED' | 'CLOSE' | 'REOPEN';
+  readonly actor_id: string;
+  readonly actor_name: string;
+  readonly created_at: ISODateTime;
+  readonly from_status?: IssueStatus;
+  readonly to_status?: IssueStatus;
+  readonly comment?: string;
+  readonly verification_result?: string;
+}
+
 export type IssueListResponse = ApiSuccess<readonly IssueSummary[]>;
 
 export type IssueResponse = ApiSuccess<IssueSummary>;
+
+export type IssueHistoryResponse = ApiSuccess<readonly IssueHistoryEvent[]>;
 
 export interface IssueRegisterRow {
   readonly id: string;
@@ -319,6 +355,7 @@ export interface IssueRegisterRow {
   readonly risk_level: RiskLevel;
   readonly status: IssueStatus;
   readonly reporter_name?: string;
+  readonly owner_id?: string;
   readonly owner_name?: string;
   readonly discovered_at: ISODateTime;
   readonly created_at: ISODateTime;

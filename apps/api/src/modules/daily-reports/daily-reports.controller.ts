@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -46,6 +47,25 @@ export class DailyReportsController {
   ): Promise<DailyReportResponse> {
     return {
       data: await this.reports.create(request.user!, projectId, body),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Put(':reportId/issues/:issueId')
+  @RequirePermission(PermissionCodes.DAILY_REPORT_CREATE)
+  async linkIssue(
+    @Param('projectId') projectId: string,
+    @Param('reportId') reportId: string,
+    @Param('issueId') issueId: string,
+    @Req() request: RequestWithContext,
+  ): Promise<DailyReportResponse> {
+    return {
+      data: await this.reports.linkIssue(
+        request.user!,
+        projectId,
+        reportId,
+        issueId,
+      ),
       meta: { request_id: request.requestId ?? 'missing-request-id' },
     };
   }

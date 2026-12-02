@@ -14,6 +14,10 @@ const namedMemberDisplay = `虚构验收成员 ${projectNo.slice(-8)}`;
 const rootCause = '虚构原因：工位触发阈值设置偏低。';
 const solution = '虚构措施：调整触发阈值并复测。';
 const verificationResult = '模拟连续试运行通过，测试物料复核完成。';
+const failedVerification = '模拟首轮验证未通过，请复核低速工况。';
+const nextStep = '复测低速和常速工况，记录传感器触发结果。';
+const assignmentReason = '由项目成员负责复现并验证整改效果。';
+const analysisComment = '已记录虚构现象，开始复核检测逻辑。';
 const projectStatuses = ['ABNORMAL', 'ARCHIVED', 'COMPLETED', 'NORMAL', 'RISK'];
 const issueStatuses = ['ANALYZING', 'CLOSED', 'OPEN', 'RESOLVING', 'VERIFYING'];
 
@@ -60,6 +64,91 @@ function assertDashboardCharts(summary) {
   );
   assert.ok(activity.every((entry) => isCount(entry.report_total)));
   assert.equal(activity.at(-1).report_total, summary.today_report_total);
+}
+
+function assertReportLink(report, issue) {
+  assert.ok(report, '首次提交的日报不存在');
+  assert.deepEqual(
+    report.linked_issues,
+    [
+      {
+        id: issue.id,
+        issue_no: issue.issue_no,
+        title: issue.title,
+        status: issue.status,
+      },
+    ],
+    '日报应只有同一个关联问题，并保留该问题的当前状态',
+  );
+}
+
+function assertIssueHistory(history, { engineerId, managerId, supervisorId }) {
+  const observed = [
+    {
+      action: 'CREATE',
+      actor_id: engineerId,
+      to_status: 'OPEN',
+    },
+    {
+      action: 'TRANSITION',
+      actor_id: engineerId,
+      from_status: 'OPEN',
+      to_status: 'ANALYZING',
+      comment: analysisComment,
+    },
+    {
+      action: 'ASSIGN',
+      actor_id: managerId,
+      comment: assignmentReason,
+    },
+    {
+      action: 'TRANSITION',
+      actor_id: engineerId,
+      from_status: 'ANALYZING',
+      to_status: 'RESOLVING',
+    },
+    {
+      action: 'VERIFY_FAILED',
+      actor_id: supervisorId,
+      from_status: 'VERIFYING',
+      to_status: 'RESOLVING',
+      comment: failedVerification,
+      verification_result: failedVerification,
+    },
+    {
+      action: 'CLOSE',
+      actor_id: managerId,
+      from_status: 'VERIFYING',
+      to_status: 'CLOSED',
+      comment: verificationResult,
+    },
+  ];
+
+  assert.equal(history.length, 8, '重复提交或被拒操作不能生成额外的流转记录');
+  assert.ok(
+    history.every(
+      (event) =>
+        event.actor_name && Number.isFinite(Date.parse(event.created_at)),
+    ),
+  );
+  for (const expected of observed) {
+    assert.ok(
+      history.some((event) =>
+        Object.entries(expected).every(([key, value]) => event[key] === value),
+      ),
+      `缺少问题流转记录 ${expected.action}`,
+    );
+  }
+  assert.equal(
+    history.filter(
+      (event) =>
+        event.action === 'TRANSITION' &&
+        event.actor_id === engineerId &&
+        event.from_status === 'RESOLVING' &&
+        event.to_status === 'VERIFYING',
+    ).length,
+    2,
+  );
 }
 
 async function request(path, status, { method = 'GET', session, body } = {}) {
@@ -302,21 +391,46 @@ async function runBusinessFlow(sessions) {
   assert.equal(sameReport.id, report.id, '同一日报请求应只创建一条记录');
 
   const issueUrl = `${endpoint}/issues`;
+  const issueBody = {
+    project_id: project.id,
+    daily_report_id: report.id,
+    title: '虚构验收问题：上料工位误检',
+    description: '使用虚构物料模拟误检并验证闭环。',
+    category: 'QUALITY',
+    risk_level: 'HIGH',
+    client_request_id: randomUUID(),
+  };
   let issue = await request(issueUrl, 201, {
     method: 'POST',
     session: engineer,
-    body: {
-      project_id: project.id,
-      owner_id: engineer.userId,
-      title: '虚构验收问题：上料工位误检',
-      description: '使用虚构物料模拟误检并验证闭环。',
-      category: 'QUALITY',
-      risk_level: 'HIGH',
-      due_on: before.business_date,
-      client_request_id: randomUUID(),
-    },
+    body: issueBody,
   });
   assert.equal(issue.status, 'OPEN');
+  const sameIssue = await request(issueUrl, 201, {
+    method: 'POST',
+    session: engineer,
+    body: issueBody,
+  });
+  assert.equal(sameIssue.id, issue.id, '重复创建关联问题应保留同一条问题记录');
+  const linkedReport = (
+    await request(reportUrl, 200, { session: engineer })
+  ).find((item) => item.id === report.id);
+  assertReportLink(linkedReport, issue);
+  const stillLinked = await request(
+    `${reportUrl}/${report.id}/issues/${issue.id}`,
+    200,
+    {
+      method: 'PUT',
+      session: engineer,
+    },
+  );
+  assertReportLink(stillLinked, issue);
+  assert.equal(
+    stillLinked.version,
+    linkedReport.version,
+    '重复关联不应修改日报版本',
+  );
+
   const withOpenIssue = await request('/dashboard', 200, {
     session: supervisor,
   });
@@ -324,8 +438,58 @@ async function runBusinessFlow(sessions) {
     withOpenIssue.issue_status_counts.OPEN,
     before.issue_status_counts.OPEN + 1,
   );
-  const transitionUrl = `${issueUrl}/${issue.id}/transition`;
-  for (const toStatus of ['ANALYZING', 'RESOLVING', 'VERIFYING']) {
+  const issueDetailUrl = `${issueUrl}/${issue.id}`;
+  const transitionUrl = `${issueDetailUrl}/transition`;
+  const historyUrl = `${issueDetailUrl}/history`;
+  issue = await request(transitionUrl, 200, {
+    method: 'PATCH',
+    session: engineer,
+    body: {
+      to_status: 'ANALYZING',
+      version: issue.version,
+      comment: analysisComment,
+    },
+  });
+  assert.equal(issue.status, 'ANALYZING');
+  await request(transitionUrl, 409, {
+    method: 'PATCH',
+    session: engineer,
+    body: { to_status: 'RESOLVING', version: issue.version },
+  });
+  const assignment = {
+    owner_id: engineer.userId,
+    due_on: before.business_date,
+    next_step: nextStep,
+    reason: assignmentReason,
+    version: issue.version,
+  };
+  const assignmentUrl = `${issueDetailUrl}/assignment`;
+  await request(assignmentUrl, 403, {
+    method: 'PATCH',
+    session: engineer,
+    body: assignment,
+  });
+  await request(assignmentUrl, 400, {
+    method: 'PATCH',
+    session: manager,
+    body: { ...assignment, owner_id: namedMember.user_id },
+  });
+  issue = await request(assignmentUrl, 200, {
+    method: 'PATCH',
+    session: manager,
+    body: assignment,
+  });
+  assert.equal(issue.status, 'ANALYZING');
+  assert.equal(issue.owner_id, engineer.userId);
+  assert.equal(issue.due_on, before.business_date);
+  assert.equal(issue.next_step, nextStep);
+  assert.equal(issue.version, assignment.version + 1);
+  await request(assignmentUrl, 409, {
+    method: 'PATCH',
+    session: manager,
+    body: assignment,
+  });
+  for (const toStatus of ['RESOLVING', 'VERIFYING']) {
     issue = await request(transitionUrl, 200, {
       method: 'PATCH',
       session: engineer,
@@ -333,6 +497,44 @@ async function runBusinessFlow(sessions) {
     });
     assert.equal(issue.status, toStatus);
   }
+  const rejectVerification = {
+    to_status: 'RESOLVING',
+    version: issue.version,
+    verification_result: failedVerification,
+  };
+  await request(transitionUrl, 403, {
+    method: 'PATCH',
+    session: engineer,
+    body: rejectVerification,
+  });
+  await request(transitionUrl, 400, {
+    method: 'PATCH',
+    session: supervisor,
+    body: { ...rejectVerification, verification_result: '' },
+  });
+  issue = await request(transitionUrl, 200, {
+    method: 'PATCH',
+    session: supervisor,
+    body: rejectVerification,
+  });
+  assert.equal(issue.status, 'RESOLVING');
+  assert.equal(issue.verification_result, failedVerification);
+  assert.equal(issue.latest_event?.action, 'VERIFY_FAILED');
+  const returnedIssue = (
+    await request(issueUrl, 200, { session: engineer })
+  ).find(({ id }) => id === issue.id);
+  assert.equal(returnedIssue?.latest_event?.action, 'VERIFY_FAILED');
+  assert.equal(
+    returnedIssue.latest_event.verification_result,
+    failedVerification,
+  );
+  issue = await request(transitionUrl, 200, {
+    method: 'PATCH',
+    session: engineer,
+    body: { to_status: 'VERIFYING', version: issue.version },
+  });
+  assert.equal(issue.status, 'VERIFYING');
+
   const close = {
     to_status: 'CLOSED',
     version: issue.version,
@@ -352,6 +554,21 @@ async function runBusinessFlow(sessions) {
   });
   assert.equal(issue.status, 'CLOSED');
   assert.equal(issue.verification_result, verificationResult);
+  const actors = {
+    engineerId: engineer.userId,
+    managerId: manager.userId,
+    supervisorId: supervisor.userId,
+  };
+  assertIssueHistory(
+    await request(historyUrl, 200, { session: engineer }),
+    actors,
+  );
+  assertReportLink(
+    (await request(reportUrl, 200, { session: manager })).find(
+      (item) => item.id === report.id,
+    ),
+    issue,
+  );
 
   const engineerProfile = await request('/users/me', 200, {
     session: engineer,
@@ -437,7 +654,7 @@ async function runBusinessFlow(sessions) {
     );
   }
   console.log(
-    '客户、项目、成员、日报、问题闭环与台账、看板图表和数据范围检查通过。',
+    '客户、项目、成员、日报与问题关联、分派及验证退回、问题台账、看板和数据范围检查通过。',
   );
 
   return {
@@ -445,6 +662,8 @@ async function runBusinessFlow(sessions) {
     reportId: report.id,
     issueId: issue.id,
     namedMemberId: namedMember.id,
+    assignmentDueOn: assignment.due_on,
+    actors,
   };
 }
 
@@ -455,8 +674,14 @@ try {
     );
   }
 
-  const { endpoint, reportId, issueId, namedMemberId } =
-    await withTrialApp(runBusinessFlow);
+  const {
+    endpoint,
+    reportId,
+    issueId,
+    namedMemberId,
+    assignmentDueOn,
+    actors,
+  } = await withTrialApp(runBusinessFlow);
   await withTrialApp(async (sessions) => {
     const supervisor = await login(
       'supervisor.local',
@@ -480,6 +705,19 @@ try {
     const issue = issues.find((item) => item.id === issueId);
     assert.equal(issue?.status, 'CLOSED');
     assert.equal(issue.verification_result, verificationResult);
+    assert.equal(issue.owner_id, actors.engineerId);
+    assert.equal(issue.due_on, assignmentDueOn);
+    assert.equal(issue.next_step, nextStep);
+    assertReportLink(
+      reports.find((item) => item.id === reportId),
+      issue,
+    );
+    assertIssueHistory(
+      await request(`${endpoint}/issues/${issueId}/history`, 200, {
+        session: supervisor,
+      }),
+      actors,
+    );
   });
   console.log(`重启后读取通过。虚构验收项目 ${projectNo} 保留在本机数据库。`);
 } catch (error) {

@@ -10,6 +10,8 @@ import type {
   DailyReportListResponse,
   DailyReportResponse,
   DashboardResponse,
+  IssueAssignmentRequest,
+  IssueHistoryResponse,
   IssueListResponse,
   IssueRegisterResponse,
   IssueResponse,
@@ -221,6 +223,18 @@ export async function createReport(
   ).data.data;
 }
 
+export async function addReportIssue(
+  projectId: string,
+  reportId: string,
+  issueId: string,
+) {
+  return (
+    await api.put<DailyReportResponse>(
+      `/projects/${projectId}/daily-reports/${reportId}/issues/${issueId}`,
+    )
+  ).data.data;
+}
+
 export async function fetchIssues(projectId: string) {
   return (await api.get<IssueListResponse>(`/projects/${projectId}/issues`))
     .data.data;
@@ -234,6 +248,27 @@ export async function fetchIssueRegister(signal?: AbortSignal) {
 export async function createIssue(projectId: string, body: CreateIssueRequest) {
   return (await api.post<IssueResponse>(`/projects/${projectId}/issues`, body))
     .data.data;
+}
+
+export async function assignIssue(
+  projectId: string,
+  issueId: string,
+  body: IssueAssignmentRequest,
+) {
+  return (
+    await api.patch<IssueResponse>(
+      `/projects/${projectId}/issues/${issueId}/assignment`,
+      body,
+    )
+  ).data.data;
+}
+
+export async function fetchIssueHistory(projectId: string, issueId: string) {
+  return (
+    await api.get<IssueHistoryResponse>(
+      `/projects/${projectId}/issues/${issueId}/history`,
+    )
+  ).data.data;
 }
 
 export async function transitionIssue(

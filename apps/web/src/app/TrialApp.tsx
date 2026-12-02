@@ -1,12 +1,12 @@
 import type {
   DailyReportSummary,
   IssueCategory,
+  IssueHistoryEvent,
   IssueStatus,
   IssueSummary,
   IssueTransitionRequest,
   ProjectDetail,
   ProjectSummary,
-  ReportWorkType,
   RiskLevel,
   UserSummary,
 } from '@wztk/contracts';
@@ -17,14 +17,17 @@ import {
   Navigate,
   Route,
   Routes,
+  useLocation,
   useNavigate,
   useParams,
 } from 'react-router-dom';
 
 import {
+  addReportIssue,
+  assignIssue,
   createIssue,
-  createReport,
   errorMessage,
+  fetchIssueHistory,
   fetchIssues,
   fetchProject,
   fetchProjects,
@@ -35,10 +38,12 @@ import {
   restoreSession,
   transitionIssue,
 } from '../shared/api/client';
+import { DailyReportForm } from './DailyReportForm';
 import { DashboardPage } from './DashboardPage';
 import { issueCategories } from './issue-labels';
 import { IssueRegister } from './IssueRegister';
 import { CreateProjectPage, ProjectManagement } from './ProjectManagement';
+import { createRequestId } from './request-id';
 
 type SessionState =
   | { kind: 'loading' }
@@ -228,7 +233,7 @@ function AuthenticatedShell({
             path="/projects/:projectId"
             element={<ProjectPage user={user} />}
           />
-          <Route path="/issues" element={<IssueRegister />} />
+          <Route path="/issues" element={<IssueRegister userId={user.id} />} />
           <Route
             path="/dashboard"
             element={
@@ -346,7 +351,14 @@ function ProjectWorkspace({
   const [project, setProject] = useState<ProjectDetail>();
   const [reports, setReports] = useState<readonly DailyReportSummary[]>([]);
   const [issues, setIssues] = useState<readonly IssueSummary[]>([]);
+  const [sourceReport, setSourceReport] = useState<DailyReportSummary>();
   const [error, setError] = useState('');
+  const { hash, search } = useLocation();
+  const targetIssue = new URLSearchParams(search).get('issue');
+  const targetId = hash.slice(1) || (targetIssue ? `issue-${targetIssue}` : '');
+  const targetLoaded =
+    issues.some(({ id }) => targetId === `issue-${id}`) ||
+    reports.some(({ id }) => targetId === `report-${id}`);
 
   async function reload() {
     try {
@@ -367,6 +379,13 @@ function ProjectWorkspace({
     void reload();
   }, [projectId]);
 
+  useEffect(() => {
+    if (!targetLoaded) return;
+    const target = document.getElementById(targetId);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'start' });
+  }, [targetId, targetLoaded]);
+
   if (error && !project) return <ErrorBanner message={error} />;
   if (!project) return <div className="center-state">正在读取项目…</div>;
   const canWrite =
@@ -375,6 +394,10 @@ function ProjectWorkspace({
     ) ||
     (user.role_code === 'PROJECT_MANAGER' && project.manager_id === user.id);
   const canManage = canWrite && user.role_code !== 'ENGINEER';
+  const canManageIssues =
+    user.role_code === 'AFTER_SALES_SUPERVISOR' ||
+    (user.role_code === 'PROJECT_MANAGER' && project.manager_id === user.id);
+  const owners = eligibleIssueOwners(project);
 
   return (
     <>
@@ -421,22 +444,81 @@ function ProjectWorkspace({
               </div>
             </div>
             {canWrite && project.stages.length > 0 && (
-              <ReportForm project={project} onCreated={() => void reload()} />
+              <DailyReportForm
+                key={`${project.id}:${user.id}`}
+                project={project}
+                userId={user.id}
+                lastReport={reports.find(
+                  (report) => report.author_id === user.id,
+                )}
+                issues={issues}
+                onCreated={() => void reload()}
+                onStartIssue={setSourceReport}
+              />
             )}
             {canWrite && project.stages.length === 0 && (
               <p>请先由项目负责人添加阶段。</p>
             )}
             <div className="item-list">
               {reports.map((report) => (
-                <article className="list-item" key={report.id}>
+                <article
+                  className="list-item workflow-target"
+                  id={`report-${report.id}`}
+                  tabIndex={-1}
+                  key={report.id}
+                >
                   <div className="card-row">
                     <strong>
                       {report.report_date} · {workLabel(report.work_type)}
                     </strong>
-                    <span>{report.progress_percent ?? '—'}%</span>
+                    {report.progress_percent !== undefined && (
+                      <span>{report.progress_percent}%</span>
+                    )}
                   </div>
+                  <small>
+                    {[
+                      report.author_display_name,
+                      project.stages.find(
+                        (stage) => stage.id === report.stage_id,
+                      )?.name,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
                   <p>{report.content}</p>
                   <small>明日计划：{report.tomorrow_plan}</small>
+                  {!!report.linked_issues?.length && (
+                    <ul className="workflow-links" aria-label="关联问题">
+                      {report.linked_issues.map((issue) => (
+                        <li key={issue.id}>
+                          <Link
+                            to={`?issue=${encodeURIComponent(issue.id)}#issue-${issue.id}`}
+                          >
+                            {issue.issue_no} · {issue.title}
+                          </Link>
+                          {' · '}
+                          {statusLabel(issue.status)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {canWrite &&
+                    (report.author_id === user.id ||
+                      user.role_code !== 'ENGINEER') && (
+                      <ReportIssueActions
+                        projectId={project.id}
+                        report={report}
+                        issues={issues}
+                        onUpdated={(updated) =>
+                          setReports((current) =>
+                            current.map((item) =>
+                              item.id === updated.id ? updated : item,
+                            ),
+                          )
+                        }
+                        onStartIssue={() => setSourceReport(report)}
+                      />
+                    )}
                 </article>
               ))}
             </div>
@@ -454,7 +536,17 @@ function ProjectWorkspace({
               </Link>
             </div>
             {canWrite && (
-              <IssueForm project={project} onCreated={() => void reload()} />
+              <IssueForm
+                key={sourceReport?.id ?? 'new'}
+                project={project}
+                owners={owners}
+                report={sourceReport}
+                onCancelSource={() => setSourceReport(undefined)}
+                onCreated={() => {
+                  setSourceReport(undefined);
+                  void reload();
+                }}
+              />
             )}
             <div className="item-list">
               {issues.map((issue) => (
@@ -464,6 +556,11 @@ function ProjectWorkspace({
                   issue={issue}
                   user={user}
                   canWrite={canWrite}
+                  canManage={canManageIssues}
+                  owners={owners}
+                  reports={reports.filter((report) =>
+                    report.linked_issues?.some(({ id }) => id === issue.id),
+                  )}
                   onChanged={() => void reload()}
                 />
               ))}
@@ -482,6 +579,98 @@ const shanghaiDate = new Intl.DateTimeFormat('sv-SE', {
   day: '2-digit',
 });
 
+function eligibleIssueOwners(project: ProjectDetail) {
+  const today = shanghaiDate.format(new Date());
+  return project.members.filter(
+    (member) =>
+      (!member.account_status || member.account_status === 'ACTIVE') &&
+      member.joined_on <= today &&
+      (!member.left_on || member.left_on >= today),
+  );
+}
+
+function ReportIssueActions({
+  projectId,
+  report,
+  issues,
+  onUpdated,
+  onStartIssue,
+}: {
+  projectId: string;
+  report: DailyReportSummary;
+  issues: readonly IssueSummary[];
+  onUpdated: (report: DailyReportSummary) => void;
+  onStartIssue: () => void;
+}) {
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const choices = issues.filter(
+    (issue) => !report.linked_issues?.some(({ id }) => id === issue.id),
+  );
+
+  async function linkIssue(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const issueId = String(
+      new FormData(event.currentTarget).get('linked_issue') ?? '',
+    );
+    if (!issueId || saving) return;
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      onUpdated(await addReportIssue(projectId, report.id, issueId));
+      setMessage('问题已关联。');
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <details className="workflow-actions">
+      <summary>管理关联问题</summary>
+      {choices.length > 0 && (
+        <form
+          className="stack-form compact-form"
+          onSubmit={(event) => void linkIssue(event)}
+        >
+          <label>
+            关联已有问题
+            <select name="linked_issue" defaultValue="" required>
+              <option value="" disabled>
+                选择本项目的问题
+              </option>
+              {choices.map((issue) => (
+                <option key={issue.id} value={issue.id}>
+                  {issue.issue_no} · {issue.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" disabled={saving}>
+            {saving ? '正在关联…' : '确认关联'}
+          </button>
+        </form>
+      )}
+      {message && <p role="status">{message}</p>}
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        className="button-secondary button-small"
+        onClick={onStartIssue}
+      >
+        从这份日报新建问题
+      </button>
+    </details>
+  );
+}
+
 function useRequestIds() {
   const ids = useRef(new Map<string, string>());
   return {
@@ -489,7 +678,7 @@ function useRequestIds() {
       const key = JSON.stringify(payload);
       const existing = ids.current.get(key);
       if (existing) return existing;
-      const created = crypto.randomUUID();
+      const created = createRequestId();
       ids.current.set(key, created);
       return created;
     },
@@ -499,153 +688,35 @@ function useRequestIds() {
   };
 }
 
-function ReportForm({
-  project,
-  onCreated,
-}: {
-  project: ProjectDetail;
-  onCreated: () => void;
-}) {
-  const [error, setError] = useState('');
-  const [open, setOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const requestIds = useRequestIds();
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    const payload = {
-      project_id: project.id,
-      stage_id: String(data.get('stage_id')),
-      report_date: String(data.get('report_date')),
-      work_type: String(data.get('work_type')) as ReportWorkType,
-      content: String(data.get('content')).trim(),
-      progress_percent: Number(data.get('progress_percent')),
-      problem_flag: data.get('problem_flag') === 'on',
-      tomorrow_plan: String(data.get('tomorrow_plan')).trim(),
-    };
-    setSubmitting(true);
-    setError('');
-    try {
-      await createReport(project.id, {
-        ...payload,
-        client_request_id: requestIds.forPayload(payload),
-      });
-      requestIds.complete();
-      form.reset();
-      setOpen(false);
-      onCreated();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setSubmitting(false);
-    }
-  }
-  return (
-    <div className="inline-create">
-      <button
-        className="button-secondary"
-        disabled={submitting}
-        onClick={() => setOpen(!open)}
-      >
-        {open ? '取消' : '+ 新建日报'}
-      </button>
-      {open && (
-        <form
-          className="stack-form compact-form"
-          onSubmit={(event) => void submit(event)}
-        >
-          <label>
-            项目阶段
-            <select name="stage_id" required>
-              {project.stages.map((stage) => (
-                <option value={stage.id} key={stage.id}>
-                  {stage.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            日期
-            <input
-              type="date"
-              name="report_date"
-              defaultValue={shanghaiDate.format(new Date())}
-              required
-            />
-          </label>
-          <label>
-            工作类型
-            <select name="work_type" defaultValue="ONSITE">
-              {['ONSITE', 'REMOTE', 'TRAVEL', 'SUPPORT', 'OTHER'].map(
-                (value) => (
-                  <option key={value} value={value}>
-                    {workLabel(value)}
-                  </option>
-                ),
-              )}
-            </select>
-          </label>
-          <label>
-            完成进度
-            <input
-              type="number"
-              name="progress_percent"
-              min="0"
-              max="100"
-              defaultValue="50"
-              required
-            />
-          </label>
-          <label>
-            今日工作
-            <textarea name="content" rows={3} required />
-          </label>
-          <label>
-            明日计划
-            <textarea name="tomorrow_plan" rows={2} required />
-          </label>
-          <label className="check-label">
-            <input type="checkbox" name="problem_flag" /> 存在问题
-          </label>
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <button disabled={submitting}>
-            {submitting ? '正在提交…' : '提交日报'}
-          </button>
-        </form>
-      )}
-    </div>
-  );
-}
-
 function IssueForm({
   project,
+  owners,
+  report,
+  onCancelSource,
   onCreated,
 }: {
   project: ProjectDetail;
+  owners: ReturnType<typeof eligibleIssueOwners>;
+  report?: DailyReportSummary;
+  onCancelSource: () => void;
   onCreated: () => void;
 }) {
   const [error, setError] = useState('');
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!report);
   const [submitting, setSubmitting] = useState(false);
   const requestIds = useRequestIds();
-  const today = shanghaiDate.format(new Date());
-  const eligibleOwners = project.members.filter(
-    (member) =>
-      (!member.account_status || member.account_status === 'ACTIVE') &&
-      member.joined_on <= today &&
-      (!member.left_on || member.left_on >= today),
-  );
+  const titleInput = useRef<HTMLInputElement>(null);
+  const sourceStage = project.stages.find(({ id }) => id === report?.stage_id);
+  useEffect(() => {
+    if (report) titleInput.current?.focus();
+  }, [report]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const payload = {
       project_id: project.id,
+      ...(report ? { daily_report_id: report.id } : {}),
       owner_id: String(data.get('owner_id') ?? '') || undefined,
       title: String(data.get('title')).trim(),
       description: String(data.get('description')).trim(),
@@ -675,7 +746,10 @@ function IssueForm({
       <button
         className="button-secondary"
         disabled={submitting}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (report) onCancelSource();
+          else setOpen(!open);
+        }}
       >
         {open ? '取消' : '+ 新建问题'}
       </button>
@@ -684,9 +758,16 @@ function IssueForm({
           className="stack-form compact-form"
           onSubmit={(event) => void submit(event)}
         >
+          {report && (
+            <p className="workflow-note">
+              关联日报 {report.report_date}
+              {sourceStage && ` · ${sourceStage.name}`}
+              。提交后可从日报查看此问题。
+            </p>
+          )}
           <label>
             问题标题
-            <input name="title" maxLength={160} required />
+            <input ref={titleInput} name="title" maxLength={160} required />
           </label>
           <label>
             类别
@@ -710,14 +791,20 @@ function IssueForm({
           </label>
           <label>
             问题描述
-            <textarea name="description" rows={3} maxLength={10000} required />
+            <textarea
+              name="description"
+              rows={3}
+              maxLength={10000}
+              defaultValue={report?.content}
+              required
+            />
           </label>
-          {eligibleOwners.length > 0 && (
+          {owners.length > 0 && (
             <label>
               负责人
               <select name="owner_id" defaultValue="">
                 <option value="">暂不指定</option>
-                {eligibleOwners.map((member) => (
+                {owners.map((member) => (
                   <option key={member.user_id} value={member.user_id}>
                     {member.display_name}
                   </option>
@@ -748,168 +835,411 @@ function IssueItem({
   issue,
   user,
   canWrite,
+  canManage,
+  owners,
+  reports,
   onChanged,
 }: {
   projectId: string;
   issue: IssueSummary;
   user: UserSummary;
   canWrite: boolean;
+  canManage: boolean;
+  owners: ReturnType<typeof eligibleIssueOwners>;
+  reports: readonly DailyReportSummary[];
   onChanged: () => void;
 }) {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [decisionOpen, setDecisionOpen] = useState(false);
+  const [action, setAction] = useState<'advance' | 'reject' | 'assign'>();
   const isClosed = issue.status === 'CLOSED';
   const canReopen = isClosed && user.role_code === 'AFTER_SALES_SUPERVISOR';
   const next = canReopen ? 'OPEN' : nextStatus(issue.status);
-  const canClose = ['AFTER_SALES_SUPERVISOR', 'PROJECT_MANAGER'].includes(
-    user.role_code,
-  );
   const canRecordHandling = next === 'RESOLVING' || next === 'VERIFYING';
   const needsForm = next === 'CLOSED' || canReopen || canRecordHandling;
-  async function advance(
+  const owner = owners.find((member) => member.user_id === issue.owner_id);
+  const assignmentNeeded =
+    issue.status === 'ANALYZING' &&
+    (!owner || !issue.due_on || !issue.next_step);
+  const canAdvance =
+    canWrite && !assignmentNeeded && (next !== 'CLOSED' || canManage);
+
+  async function changeIssue(operation: () => Promise<IssueSummary>) {
+    setSubmitting(true);
+    setError('');
+    try {
+      await operation();
+      setAction(undefined);
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      // Also reload the version after a conflict or an interrupted response.
+      onChanged();
+      setSubmitting(false);
+    }
+  }
+
+  function advance(
+    toStatus: IssueStatus,
     notes: Pick<
       IssueTransitionRequest,
       'root_cause' | 'solution' | 'verification_result' | 'reopen_reason'
     > = {},
   ) {
-    if (!next) return;
-    setSubmitting(true);
-    setError('');
-    try {
-      await transitionIssue(projectId, issue.id, {
-        to_status: next,
+    return changeIssue(() =>
+      transitionIssue(projectId, issue.id, {
+        to_status: toStatus,
         version: issue.version,
         ...notes,
-      });
-      setDecisionOpen(false);
-      onChanged();
-    } catch (caught) {
-      setError(errorMessage(caught));
-      // Recover the latest version after a conflict or an interrupted response.
-      onChanged();
-    } finally {
-      setSubmitting(false);
-    }
+      }),
+    );
   }
+
+  function submitDecision(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!next) return;
+    const fields = new FormData(event.currentTarget);
+    if (action === 'advance' && canRecordHandling) {
+      const rootCause = String(fields.get('root_cause') ?? '').trim();
+      const solution = String(fields.get('solution') ?? '').trim();
+      void advance(next, {
+        ...(rootCause ? { root_cause: rootCause } : {}),
+        ...(solution ? { solution } : {}),
+      });
+      return;
+    }
+    const reason = String(fields.get('decision') ?? '').trim();
+    if (!reason) {
+      setError(canReopen ? '请填写重开原因。' : '请填写复测结果。');
+      return;
+    }
+    void advance(
+      action === 'reject' ? 'RESOLVING' : next,
+      canReopen ? { reopen_reason: reason } : { verification_result: reason },
+    );
+  }
+
+  function submitAssignment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const ownerId = String(fields.get('owner_id') ?? '');
+    const dueOn = String(fields.get('due_on') ?? '');
+    const nextStep = String(fields.get('next_step') ?? '').trim();
+    const reason = String(fields.get('reason') ?? '').trim();
+    if (!ownerId || !dueOn || !nextStep || !reason) {
+      setError('请补齐负责人、计划处理日期、下一步和分派说明。');
+      return;
+    }
+    void changeIssue(() =>
+      assignIssue(projectId, issue.id, {
+        version: issue.version,
+        owner_id: ownerId,
+        due_on: dueOn,
+        next_step: nextStep,
+        reason,
+      }),
+    );
+  }
+
+  function cancelAction() {
+    setAction(undefined);
+    setError('');
+  }
+
   return (
-    <article className="list-item">
+    <article
+      className="list-item workflow-target"
+      id={`issue-${issue.id}`}
+      tabIndex={-1}
+    >
       <div className="card-row">
         <span className="code-chip">{issue.issue_no}</span>
         <StatusBadge value={issue.status} />
       </div>
       <h3>{issue.title}</h3>
       <p>{issue.description}</p>
+      <p>
+        负责人 ·{' '}
+        {owner?.display_name ??
+          (issue.owner_id ? '成员不在当前名单' : '未分派')}
+      </p>
       {issue.due_on && <p>计划处理日期 · {issue.due_on}</p>}
+      {issue.next_step && <p>下一步 · {issue.next_step}</p>}
       {isClosed && issue.verification_result && (
         <p>验证结果 · {issue.verification_result}</p>
       )}
+      {!isClosed && issue.latest_event?.action === 'VERIFY_FAILED' && (
+        <p className="workflow-note">
+          复测未通过 · {issue.latest_event.verification_result}
+        </p>
+      )}
+      {reports.length > 0 && (
+        <ul aria-label="关联日报" className="workflow-links">
+          {reports.map((report) => (
+            <li key={report.id}>
+              <Link to={`#report-${report.id}`}>
+                {report.report_date} 日报
+                {report.author_display_name &&
+                  ` · ${report.author_display_name}`}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="card-row">
         <RiskBadge value={issue.risk_level} />
-        {next &&
-          canWrite &&
-          (next !== 'CLOSED' || canClose) &&
-          !decisionOpen && (
-            <button
-              className="button-small"
-              disabled={submitting}
-              onClick={() => {
-                if (needsForm) setDecisionOpen(true);
-                else void advance();
-              }}
-            >
-              {canReopen ? '重新打开' : `流转至 ${statusLabel(next)}`}
-            </button>
-          )}
-        {next === 'CLOSED' && canWrite && !canClose && (
-          <small>仅项目经理或售后主管可最终关闭</small>
-        )}
-      </div>
-      {canWrite &&
-        decisionOpen &&
-        needsForm &&
-        (next !== 'CLOSED' || canClose) && (
-          <form
-            className="stack-form compact-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const fields = new FormData(event.currentTarget);
-              const reason = String(fields.get('decision') ?? '').trim();
-              if (!canRecordHandling && !reason) {
-                setError(canReopen ? '请填写重开原因。' : '请填写验证结果。');
-                return;
-              }
-              if (canRecordHandling) {
-                const cause = String(fields.get('root_cause')).trim();
-                const solution = String(fields.get('solution')).trim();
-                void advance({
-                  ...(cause ? { root_cause: cause } : {}),
-                  ...(solution ? { solution } : {}),
-                });
-              } else {
-                void advance(
-                  canReopen
-                    ? { reopen_reason: reason }
-                    : { verification_result: reason },
-                );
-              }
+        {next && canAdvance && !action && (
+          <button
+            type="button"
+            className="button-small"
+            disabled={submitting}
+            onClick={() => {
+              if (needsForm) setAction('advance');
+              else void advance(next);
             }}
           >
-            {canRecordHandling ? (
-              <>
-                <label>
-                  原因分析
-                  <textarea
-                    name="root_cause"
-                    rows={2}
-                    maxLength={10000}
-                    defaultValue={issue.root_cause}
-                  />
-                </label>
-                <label>
-                  改善措施
-                  <textarea
-                    name="solution"
-                    rows={2}
-                    maxLength={10000}
-                    defaultValue={issue.solution}
-                  />
-                </label>
-              </>
-            ) : (
+            {canReopen ? '重新打开' : `流转至 ${statusLabel(next)}`}
+          </button>
+        )}
+        {next === 'CLOSED' && canWrite && !canManage && (
+          <small>仅项目经理或售后主管可确认复测与结案</small>
+        )}
+      </div>
+      {assignmentNeeded && canWrite && (
+        <p className="workflow-note">
+          分派负责人、计划处理日期和下一步后可进入处理。
+        </p>
+      )}
+      {canManage && !isClosed && !action && (
+        <div className="workflow-toolbar">
+          {owners.length > 0 && (
+            <button
+              type="button"
+              className="button-secondary button-small"
+              disabled={submitting}
+              onClick={() => setAction('assign')}
+            >
+              {issue.owner_id && issue.next_step
+                ? '改派或调整计划'
+                : '分派问题'}
+            </button>
+          )}
+          {issue.status === 'VERIFYING' && (
+            <button
+              type="button"
+              className="button-secondary button-small"
+              disabled={submitting}
+              onClick={() => setAction('reject')}
+            >
+              复测未通过，退回处理
+            </button>
+          )}
+        </div>
+      )}
+      {action === 'assign' && canManage && !isClosed && (
+        <form className="stack-form compact-form" onSubmit={submitAssignment}>
+          <label>
+            分派负责人
+            <select
+              name="owner_id"
+              required
+              defaultValue={owner?.user_id ?? ''}
+            >
+              <option value="" disabled>
+                请选择有效项目成员
+              </option>
+              {owners.map((member) => (
+                <option key={member.user_id} value={member.user_id}>
+                  {member.display_name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            计划处理日期
+            <input
+              type="date"
+              name="due_on"
+              required
+              defaultValue={issue.due_on}
+            />
+          </label>
+          <label>
+            下一步
+            <textarea
+              name="next_step"
+              required
+              maxLength={2000}
+              rows={2}
+              defaultValue={issue.next_step}
+            />
+          </label>
+          <label>
+            分派说明
+            <textarea name="reason" required maxLength={1000} rows={2} />
+          </label>
+          <button disabled={submitting}>确认分派</button>
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={submitting}
+            onClick={cancelAction}
+          >
+            取消
+          </button>
+        </form>
+      )}
+      {((action === 'advance' && canAdvance && needsForm) ||
+        (action === 'reject' && canManage && issue.status === 'VERIFYING')) && (
+        <form className="stack-form compact-form" onSubmit={submitDecision}>
+          {action === 'advance' && canRecordHandling ? (
+            <>
               <label>
-                {canReopen ? '重开原因' : '验证结果'}
+                原因分析
                 <textarea
-                  name="decision"
-                  rows={3}
-                  maxLength={canReopen ? 1000 : 10000}
-                  required
+                  name="root_cause"
+                  rows={2}
+                  maxLength={10000}
+                  defaultValue={issue.root_cause}
                 />
               </label>
-            )}
-            <button disabled={submitting}>
-              {canRecordHandling
+              <label>
+                改善措施
+                <textarea
+                  name="solution"
+                  rows={2}
+                  maxLength={10000}
+                  defaultValue={issue.solution}
+                />
+              </label>
+            </>
+          ) : (
+            <label>
+              {action === 'reject'
+                ? '复测条件与失败结果'
+                : canReopen
+                  ? '重开原因'
+                  : '验证结果'}
+              <textarea
+                name="decision"
+                rows={3}
+                maxLength={canReopen ? 1000 : 10000}
+                required
+              />
+            </label>
+          )}
+          <button disabled={submitting}>
+            {action === 'reject'
+              ? '确认退回处理'
+              : canRecordHandling
                 ? '确认流转'
                 : canReopen
                   ? '确认重开'
                   : '确认关闭'}
-            </button>
-            <button
-              type="button"
-              className="button-secondary"
-              disabled={submitting}
-              onClick={() => setDecisionOpen(false)}
-            >
-              取消
-            </button>
-          </form>
-        )}
+          </button>
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={submitting}
+            onClick={cancelAction}
+          >
+            取消
+          </button>
+        </form>
+      )}
       {error && (
         <p className="form-error" role="alert">
           {error}
         </p>
       )}
+      <IssueHistory
+        projectId={projectId}
+        issueId={issue.id}
+        version={issue.version}
+      />
     </article>
+  );
+}
+
+const workflowHistoryLabels: Record<IssueHistoryEvent['action'], string> = {
+  CREATE: '登记问题',
+  ASSIGN: '分派或调整计划',
+  TRANSITION: '状态流转',
+  VERIFY_FAILED: '复测未通过',
+  CLOSE: '验证通过并结案',
+  REOPEN: '重新打开',
+};
+
+const workflowHistoryTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  dateStyle: 'short',
+  timeStyle: 'short',
+});
+
+function IssueHistory({
+  projectId,
+  issueId,
+  version,
+}: {
+  projectId: string;
+  issueId: string;
+  version: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const [events, setEvents] = useState<readonly IssueHistoryEvent[]>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void fetchIssueHistory(projectId, issueId)
+      .then((history) => {
+        if (active) {
+          setEvents(history);
+          setError('');
+        }
+      })
+      .catch((caught: unknown) => {
+        if (active) setError(errorMessage(caught));
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, projectId, issueId, version]);
+
+  return (
+    <details
+      className="workflow-actions"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>处理历史</summary>
+      {error && <p role="alert">{error}</p>}
+      {!events && !error && <p role="status">正在读取处理历史…</p>}
+      {events?.length === 0 && <p>暂无处理记录。</p>}
+      {!!events?.length && (
+        <ol className="workflow-links">
+          {events.map((event) => (
+            <li key={event.id}>
+              <div>
+                <strong>{workflowHistoryLabels[event.action]}</strong> ·{' '}
+                {event.actor_name}
+              </div>
+              <time dateTime={event.created_at}>
+                {workflowHistoryTime.format(new Date(event.created_at))}
+              </time>
+              {event.from_status && event.to_status && (
+                <p>
+                  {statusLabel(event.from_status)} →{' '}
+                  {statusLabel(event.to_status)}
+                </p>
+              )}
+              {(event.verification_result || event.comment) && (
+                <p>{event.verification_result || event.comment}</p>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </details>
   );
 }
 
