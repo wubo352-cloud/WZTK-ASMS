@@ -7,6 +7,7 @@ import {
 import { Prisma } from '@prisma/client';
 import type {
   AddProjectStageRequest,
+  CreateNamedProjectMemberRequest,
   CreateProjectCustomerRequest,
   CreateProjectRequest,
   ProjectCreateOptions,
@@ -19,6 +20,7 @@ import type {
   UpdateProjectStatusRequest,
   UserSummary,
 } from '@wztk/contracts';
+import { createHash } from 'node:crypto';
 
 import {
   enumValue,
@@ -43,6 +45,9 @@ const PROJECT_STATUSES = [
 ] as const;
 const RISK_LEVELS = ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+const MANUAL_MEMBER_PASSWORD_HASH = '!disabled-project-roster';
+const DUPLICATE_MEMBER_NAME =
+  '该项目已录入同名成员，请检查项目名单。如果是另一位已有账号的成员，请按工号选择。';
 
 @Injectable()
 export class ProjectsService {
@@ -236,8 +241,99 @@ export class ProjectsService {
         },
       },
       orderBy: [{ display_name: 'asc' }, { id: 'asc' }],
-      select: userOptionSelect,
+      select: { ...userOptionSelect, employee_no: true },
     });
+  }
+
+  async addNamedMember(
+    user: UserSummary,
+    projectId: string,
+    body: CreateNamedProjectMemberRequest,
+  ): Promise<ProjectMemberSummary> {
+    assertRequestBody(body);
+    const displayName = requiredText(body.display_name, 'display_name', 80)
+      .normalize('NFC')
+      .replace(/\s+/gu, ' ');
+    const nameKey = createHash('sha256')
+      .update(
+        JSON.stringify([projectId.toLowerCase(), displayName.toLowerCase()]),
+      )
+      .digest('hex');
+    const loginName = `roster.${nameKey}`;
+    const employeeNo = `RST-${nameKey.slice(0, 36)}`;
+    const actor = { created_by: user.id, updated_by: user.id };
+    const today = shanghaiBusinessDay();
+
+    const member = await this.writeTransaction(async (transaction) => {
+      await this.assertCanManageProject(transaction, user, projectId);
+
+      const duplicate = await transaction.projectMember.findFirst({
+        where: {
+          project_id: projectId,
+          deleted_at: null,
+          joined_on: { lte: today },
+          OR: [{ left_on: null }, { left_on: { gte: today } }],
+          user: { display_name: displayName, deleted_at: null },
+        },
+        select: { id: true },
+      });
+      if (duplicate) projectConflict(DUPLICATE_MEMBER_NAME);
+
+      const previous = await transaction.projectMember.findFirst({
+        where: {
+          project_id: projectId,
+          member_role: 'ENGINEER',
+          user: {
+            login_name: loginName,
+            employee_no: employeeNo,
+            password_hash: MANUAL_MEMBER_PASSWORD_HASH,
+            status: 'DISABLED',
+            deleted_at: null,
+            role: { code: 'ENGINEER', deleted_at: null },
+          },
+        },
+        select: { id: true },
+      });
+      if (previous) {
+        return transaction.projectMember.update({
+          where: { id: previous.id },
+          data: reactivateMembership(today, user.id),
+          select: projectMemberSelect,
+        });
+      }
+
+      const role = await transaction.role.findFirst({
+        where: { code: 'ENGINEER', deleted_at: null },
+        select: { id: true },
+      });
+      if (!role) projectConflict('工程师角色尚未配置，请联系管理员。');
+
+      // The name-derived identifiers are scoped to the project and unique in
+      // MySQL, so concurrent submissions cannot create two roster entries.
+      const account = await transaction.user.create({
+        data: {
+          role_id: role.id,
+          employee_no: employeeNo,
+          login_name: loginName,
+          display_name: displayName,
+          password_hash: MANUAL_MEMBER_PASSWORD_HASH,
+          status: 'DISABLED',
+          ...actor,
+        },
+        select: { id: true },
+      });
+      return transaction.projectMember.create({
+        data: {
+          project_id: projectId,
+          user_id: account.id,
+          member_role: 'ENGINEER',
+          joined_on: today,
+          ...actor,
+        },
+        select: projectMemberSelect,
+      });
+    }, DUPLICATE_MEMBER_NAME);
+    return toProjectMember(member);
   }
 
   async addEngineer(
@@ -275,13 +371,7 @@ export class ProjectsService {
 
         return transaction.projectMember.update({
           where,
-          data: {
-            joined_on: today,
-            left_on: null,
-            deleted_at: null,
-            updated_by: user.id,
-            version: { increment: 1 },
-          },
+          data: reactivateMembership(today, user.id),
           select: projectMemberSelect,
         });
       }
@@ -423,7 +513,7 @@ const projectMemberSelect = {
   member_role: true,
   joined_on: true,
   left_on: true,
-  user: { select: { display_name: true } },
+  user: { select: { display_name: true, status: true } },
 } as const;
 
 const projectStageSelect = {
@@ -475,8 +565,19 @@ function toProjectMember(
     user_id: member.user_id,
     display_name: member.user.display_name,
     member_role: member.member_role,
+    account_status: member.user.status,
     joined_on: dateOnly(member.joined_on),
     ...(member.left_on ? { left_on: dateOnly(member.left_on) } : {}),
+  };
+}
+
+function reactivateMembership(today: Date, actorId: string) {
+  return {
+    joined_on: today,
+    left_on: null,
+    deleted_at: null,
+    updated_by: actorId,
+    version: { increment: 1 },
   };
 }
 

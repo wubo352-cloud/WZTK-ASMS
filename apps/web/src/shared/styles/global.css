@@ -522,6 +522,22 @@ textarea {
   padding-inline-start: 1.25rem;
   overflow-wrap: anywhere;
 }
+.project-member-status {
+  margin-inline: 0.45rem;
+  color: var(--muted);
+}
+.project-member-matches {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.project-member-matches li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.65rem;
+  padding-block: 0.35rem;
+}
 .inline-create {
   margin: 1rem 0;
 }

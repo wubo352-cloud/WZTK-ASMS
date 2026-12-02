@@ -166,7 +166,9 @@ export type ProjectDetailResponse = ApiSuccess<ProjectDetail>;
 
 export type ProjectCustomerOption = ProjectDetail['customer'];
 
-export type ProjectUserOption = Pick<UserSummary, 'id' | 'display_name'>;
+export type ProjectUserOption = Pick<UserSummary, 'id' | 'display_name'> & {
+  readonly employee_no?: string;
+};
 
 export interface ProjectCreateOptions {
   readonly customers: readonly ProjectCustomerOption[];
@@ -209,12 +211,17 @@ export interface AddProjectStageRequest {
 
 export type ProjectStageResponse = ApiSuccess<ProjectStageSummary>;
 
+export interface CreateNamedProjectMemberRequest {
+  readonly display_name: string;
+}
+
 export interface ProjectMemberSummary {
   readonly id: string;
   readonly project_id: string;
   readonly user_id: string;
   readonly display_name: string;
   readonly member_role: ProjectMemberRole;
+  readonly account_status?: UserStatus;
   readonly joined_on: ISODate;
   readonly left_on?: ISODate;
 }

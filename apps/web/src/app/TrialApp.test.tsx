@@ -10,6 +10,9 @@ const api = vi.hoisted(() => ({
   restoreSession: vi.fn(),
   fetchProjects: vi.fn(),
   fetchProject: vi.fn(),
+  fetchProjectMemberOptions: vi.fn(),
+  addProjectMember: vi.fn(),
+  addProjectMemberByName: vi.fn(),
   fetchReports: vi.fn(),
   fetchIssues: vi.fn(),
   createReport: vi.fn(),
@@ -53,6 +56,9 @@ describe('TrialApp local forms', () => {
     api.restoreSession.mockResolvedValue(manager);
     api.fetchProjects.mockResolvedValue([project]);
     api.fetchProject.mockResolvedValue(project);
+    api.fetchProjectMemberOptions.mockResolvedValue([]);
+    api.addProjectMember.mockResolvedValue({});
+    api.addProjectMemberByName.mockResolvedValue({});
     api.fetchReports.mockResolvedValue([]);
     api.fetchIssues.mockResolvedValue([]);
     api.createReport.mockResolvedValue({ id: 'r1' });
@@ -69,6 +75,61 @@ describe('TrialApp local forms', () => {
       </MemoryRouter>,
     );
   }
+
+  it('records the entered name in the roster without enabling a login', async () => {
+    api.fetchProject.mockResolvedValueOnce(project).mockResolvedValue({
+      ...project,
+      members: [
+        {
+          user_id: 'u-roster',
+          display_name: '演练成员甲',
+          member_role: 'ENGINEER',
+          account_status: 'DISABLED',
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    showProject();
+    await user.click(await screen.findByText('项目设置、阶段和成员'));
+    await user.type(
+      screen.getByRole('searchbox', { name: '成员姓名' }),
+      '  演练成员甲  ',
+    );
+    await user.click(await screen.findByRole('button', { name: '按姓名录入' }));
+
+    expect(api.addProjectMemberByName).toHaveBeenCalledWith('p1', {
+      display_name: '演练成员甲',
+    });
+    expect(await screen.findByText('登录未启用')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: '移除 演练成员甲' }),
+    ).toBeVisible();
+  });
+
+  it('looks up existing engineers by name and adds the selected account', async () => {
+    api.fetchProjectMemberOptions.mockResolvedValue([
+      { id: 'engineer-1', display_name: '演练人员乙', employee_no: 'T101' },
+      { id: 'engineer-2', display_name: '演练人员乙', employee_no: 'T102' },
+      { id: 'engineer-3', display_name: '其他人员', employee_no: 'T103' },
+    ]);
+    const user = userEvent.setup();
+    showProject();
+    await user.click(await screen.findByText('项目设置、阶段和成员'));
+    await user.type(
+      screen.getByRole('searchbox', { name: '成员姓名' }),
+      '演练人员乙',
+    );
+    expect(screen.queryByRole('button', { name: '按姓名录入' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /其他人员/ })).toBeNull();
+    await user.click(
+      await screen.findByRole('button', {
+        name: '添加已有账号 演练人员乙 T102',
+      }),
+    );
+
+    expect(api.addProjectMember).toHaveBeenCalledWith('p1', 'engineer-2');
+    expect(api.addProjectMemberByName).not.toHaveBeenCalled();
+  });
 
   it('closes the daily report form after a successful asynchronous create', async () => {
     const user = userEvent.setup();

@@ -3,6 +3,7 @@ import type {
   AddProjectStageRequest,
   CreateDailyReportRequest,
   CreateIssueRequest,
+  CreateNamedProjectMemberRequest,
   CreateProjectCustomerRequest,
   CreateProjectRequest,
   CurrentUserResponse,
@@ -158,6 +159,18 @@ export async function addProjectMember(projectId: string, userId: string) {
   return (
     await api.put<ProjectMemberResponse>(
       `/projects/${projectId}/members/${userId}`,
+    )
+  ).data.data;
+}
+
+export async function addProjectMemberByName(
+  projectId: string,
+  body: CreateNamedProjectMemberRequest,
+) {
+  return (
+    await api.post<ProjectMemberResponse>(
+      `/projects/${projectId}/members/by-name`,
+      body,
     )
   ).data.data;
 }

@@ -10,6 +10,7 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import {
   addProjectMember,
+  addProjectMemberByName,
   addProjectStage,
   createProject,
   createProjectCustomer,
@@ -217,8 +218,23 @@ export function ProjectManagement({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
+  const [memberName, setMemberName] = useState('');
   const [removeCandidate, setRemoveCandidate] =
     useState<ProjectDetail['members'][number]>();
+  const typedName = memberName.trim();
+  const nameQuery = typedName.toLocaleLowerCase();
+  const matchingEngineers = nameQuery
+    ? (engineers ?? []).filter((engineer) =>
+        engineer.display_name.toLocaleLowerCase().includes(nameQuery),
+      )
+    : [];
+  const hasSameMemberName = project.members.some(
+    (member) => member.display_name.trim().toLocaleLowerCase() === nameQuery,
+  );
+  const hasSameAccountName = matchingEngineers.some(
+    (engineer) =>
+      engineer.display_name.trim().toLocaleLowerCase() === nameQuery,
+  );
   const stageStatus: Readonly<Record<string, string>> = {
     TODO: '待开始',
     IN_PROGRESS: '进行中',
@@ -233,6 +249,23 @@ export function ProjectManagement({
       setEngineers(await fetchProjectMemberOptions(project.id));
     } catch (caught) {
       setOptionError(errorMessage(caught));
+    }
+  }
+
+  async function addExistingEngineer(person: ProjectUserOption) {
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await addProjectMember(project.id, person.id);
+      setMemberName('');
+      setNotice(`已将 ${person.display_name} 的账号加入项目。`);
+      await onChanged();
+      await loadEngineers();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -376,7 +409,10 @@ export function ProjectManagement({
           <ul className="project-settings-list">
             {project.members.map((member) => (
               <li key={member.user_id}>
-                {member.display_name}
+                <span>{member.display_name}</span>
+                {member.account_status === 'DISABLED' && (
+                  <small className="project-member-status">登录未启用</small>
+                )}
                 {member.member_role === 'ENGINEER' && (
                   <button
                     type="button"
@@ -415,50 +451,100 @@ export function ProjectManagement({
             </div>
           )}
           {optionError && (
-            <p className="form-error" role="alert">
-              {optionError}
-            </p>
+            <div>
+              <p className="form-error" role="alert">
+                {optionError}
+              </p>
+              <button
+                type="button"
+                className="button-secondary button-small"
+                onClick={() => void loadEngineers()}
+                disabled={saving}
+              >
+                重试读取名单
+              </button>
+            </div>
           )}
           {!engineers && !optionError && (
             <p role="status">正在读取工程师名单…</p>
           )}
-          {engineers && engineers.length === 0 && (
-            <p>当前没有可分配的工程师。</p>
-          )}
-          {engineers && engineers.length > 0 && (
-            <form
-              className="stack-form"
-              onSubmit={(event) =>
-                void save(
-                  event,
-                  async (fields) => {
-                    await addProjectMember(
-                      project.id,
-                      String(fields.get('user_id')),
-                    );
-                    await loadEngineers();
-                  },
-                  '已确认工程师加入项目。',
-                  true,
-                )
+          <form
+            className="stack-form"
+            onSubmit={(event) => {
+              if (
+                !engineers ||
+                !typedName ||
+                hasSameMemberName ||
+                hasSameAccountName ||
+                saving
+              ) {
+                event.preventDefault();
+                return;
               }
-            >
-              <label>
-                工程师
-                <select name="user_id" defaultValue="" required>
-                  <option value="" disabled>
-                    请选择工程师
-                  </option>
-                  {engineers.map((person) => (
-                    <option key={person.id} value={person.id}>
+              void save(
+                event,
+                async () => {
+                  await addProjectMemberByName(project.id, {
+                    display_name: typedName,
+                  });
+                  setMemberName('');
+                },
+                `已录入 ${typedName}。该成员暂不能登录。`,
+              );
+            }}
+          >
+            <label>
+              成员姓名
+              <input
+                type="search"
+                value={memberName}
+                maxLength={80}
+                autoComplete="off"
+                onChange={(event) => setMemberName(event.target.value)}
+                placeholder="输入姓名，查找或录入成员"
+                disabled={saving}
+              />
+            </label>
+            {hasSameMemberName && <small>本项目已有同名成员。</small>}
+            {matchingEngineers.length > 0 && (
+              <ul
+                className="project-settings-list project-member-matches"
+                aria-label="匹配的工程师账号"
+              >
+                {matchingEngineers.slice(0, 8).map((person) => (
+                  <li key={person.id}>
+                    <span>
                       {person.display_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button disabled={saving}>添加成员</button>
-            </form>
-          )}
+                      {person.employee_no && ` · ${person.employee_no}`}
+                    </span>
+                    <button
+                      type="button"
+                      className="button-secondary button-small"
+                      disabled={saving}
+                      onClick={() => void addExistingEngineer(person)}
+                      aria-label={`添加已有账号 ${person.display_name}${person.employee_no ? ` ${person.employee_no}` : ''}`}
+                    >
+                      添加已有账号
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {matchingEngineers.length > 8 && (
+              <small>请输入完整姓名以缩小结果范围。</small>
+            )}
+            {!!engineers &&
+              !!typedName &&
+              !hasSameMemberName &&
+              !hasSameAccountName && (
+                <>
+                  <small>
+                    直接录入姓名只添加到项目名册。需要填日报的成员请选择已有账号。
+                  </small>
+                  <button disabled={saving}>按姓名录入</button>
+                </>
+              )}
+          </form>
         </div>
       </div>
     </details>

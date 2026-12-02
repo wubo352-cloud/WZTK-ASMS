@@ -10,6 +10,7 @@ const launcher = fileURLToPath(
 );
 const password = process.env.WZTK_TRIAL_SMOKE_PASSWORD;
 const projectNo = `LOCAL-SMOKE-${randomUUID().slice(0, 8).toUpperCase()}`;
+const namedMemberDisplay = `虚构验收成员 ${projectNo.slice(-8)}`;
 const verificationResult = '模拟连续试运行通过，测试物料复核完成。';
 
 async function request(path, status, { method = 'GET', session, body } = {}) {
@@ -188,6 +189,25 @@ async function runBusinessFlow(sessions) {
     (await request(memberUrl, 200, { method: 'PUT', session: manager })).id,
     member.id,
   );
+  const namedMemberUrl = `${endpoint}/members/by-name`;
+  const namedMemberBody = { display_name: namedMemberDisplay };
+  await request(namedMemberUrl, 403, {
+    method: 'POST',
+    session: engineer,
+    body: namedMemberBody,
+  });
+  const namedMember = await request(namedMemberUrl, 201, {
+    method: 'POST',
+    session: manager,
+    body: namedMemberBody,
+  });
+  assert.equal(namedMember.display_name, namedMemberDisplay);
+  assert.equal(namedMember.account_status, 'DISABLED');
+  await request(namedMemberUrl, 409, {
+    method: 'POST',
+    session: manager,
+    body: namedMemberBody,
+  });
   const stage = await request(`${endpoint}/stages`, 201, {
     method: 'POST',
     session: manager,
@@ -195,6 +215,11 @@ async function runBusinessFlow(sessions) {
   });
   const accessible = await request(endpoint, 200, { session: engineer });
   assert.ok(accessible.stages.some((item) => item.id === stage.id));
+  assert.equal(
+    accessible.members.find((item) => item.id === namedMember.id)
+      ?.account_status,
+    'DISABLED',
+  );
 
   await request(endpoint, 200, {
     method: 'PATCH',
@@ -276,10 +301,15 @@ async function runBusinessFlow(sessions) {
   }
   assert.ok(after.risk_projects.some((item) => item.id === project.id));
   console.log(
-    '新建客户、项目开通、成员移除与恢复、日报、问题闭环和 Dashboard 检查通过。',
+    '新建客户、项目开通、按姓名添加成员、成员移除与恢复、日报、问题闭环和 Dashboard 检查通过。',
   );
 
-  return { endpoint, reportId: report.id, issueId: issue.id };
+  return {
+    endpoint,
+    reportId: report.id,
+    issueId: issue.id,
+    namedMemberId: namedMember.id,
+  };
 }
 
 try {
@@ -289,7 +319,8 @@ try {
     );
   }
 
-  const { endpoint, reportId, issueId } = await withTrialApp(runBusinessFlow);
+  const { endpoint, reportId, issueId, namedMemberId } =
+    await withTrialApp(runBusinessFlow);
   await withTrialApp(async (sessions) => {
     const supervisor = await login(
       'supervisor.local',
@@ -298,6 +329,11 @@ try {
     );
     const project = await request(endpoint, 200, { session: supervisor });
     assert.equal(project.project_no, projectNo);
+    const namedMember = project.members.find(
+      (item) => item.id === namedMemberId,
+    );
+    assert.equal(namedMember?.display_name, namedMemberDisplay);
+    assert.equal(namedMember.account_status, 'DISABLED');
     const reports = await request(`${endpoint}/daily-reports`, 200, {
       session: supervisor,
     });

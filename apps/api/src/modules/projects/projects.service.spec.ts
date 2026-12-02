@@ -19,7 +19,8 @@ const createInput = {
 describe('Project onboarding and maintenance', () => {
   const transaction = {
     customer: { findFirst: jest.fn(), create: jest.fn() },
-    user: { findFirst: jest.fn(), findMany: jest.fn() },
+    user: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn() },
+    role: { findFirst: jest.fn() },
     project: {
       create: jest.fn(),
       findFirst: jest.fn(),
@@ -27,6 +28,7 @@ describe('Project onboarding and maintenance', () => {
       findUniqueOrThrow: jest.fn(),
     },
     projectMember: {
+      findFirst: jest.fn(),
       findUnique: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
@@ -237,6 +239,107 @@ describe('Project onboarding and maintenance', () => {
     expect(transaction.projectMember.create).not.toHaveBeenCalled();
   });
 
+  it('records a named member using a disabled project roster account', async () => {
+    transaction.projectMember.findFirst.mockResolvedValue(null);
+    transaction.role.findFirst.mockResolvedValue({ id: 'engineer-role' });
+    transaction.user.create.mockResolvedValue({ id: 'manual-entry' });
+    transaction.projectMember.create.mockResolvedValue(manualMembership());
+
+    await expect(
+      projects.addNamedMember(manager, 'project', {
+        display_name: '  演示成员  ',
+      }),
+    ).resolves.toMatchObject({
+      user_id: 'manual-entry',
+      display_name: '演示成员',
+      member_role: 'ENGINEER',
+      account_status: 'DISABLED',
+    });
+    expect(transaction.user.create).toHaveBeenCalledWith({
+      data: {
+        role_id: 'engineer-role',
+        employee_no: expect.stringMatching(/^RST-[a-f0-9]{36}$/),
+        login_name: expect.stringMatching(/^roster\.[a-f0-9]{64}$/),
+        password_hash: '!disabled-project-roster',
+        status: 'DISABLED',
+        display_name: '演示成员',
+        created_by: manager.id,
+        updated_by: manager.id,
+      },
+      select: { id: true },
+    });
+    expect(transaction.projectMember.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        project_id: 'project',
+        user_id: 'manual-entry',
+        member_role: 'ENGINEER',
+      }),
+      select: expect.any(Object),
+    });
+    expect(database.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
+  });
+
+  it('rejects unauthorized name assignment and a same-name active project member', async () => {
+    const input = { display_name: '演示成员' };
+    transaction.project.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      projects.addNamedMember(manager, 'another-project', input),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(transaction.projectMember.findFirst).not.toHaveBeenCalled();
+
+    transaction.projectMember.findFirst.mockResolvedValueOnce({
+      id: 'existing-membership',
+    });
+    await expect(
+      projects.addNamedMember(manager, 'project', input),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { message: expect.stringContaining('同名成员') },
+    });
+    expect(transaction.user.create).not.toHaveBeenCalled();
+  });
+
+  it('restores a removed manual roster entry by reusing its existing membership', async () => {
+    transaction.projectMember.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'membership' });
+    transaction.projectMember.update.mockResolvedValue(manualMembership());
+
+    await expect(
+      projects.addNamedMember(manager, 'project', { display_name: '演示成员' }),
+    ).resolves.toMatchObject({
+      id: 'membership',
+      user_id: 'manual-entry',
+      account_status: 'DISABLED',
+    });
+    expect(transaction.user.create).not.toHaveBeenCalled();
+    expect(transaction.projectMember.update).toHaveBeenCalledWith({
+      where: { id: 'membership' },
+      data: expect.objectContaining({ deleted_at: null, left_on: null }),
+      select: expect.any(Object),
+    });
+  });
+
+  it('maps a concurrent manual identity duplicate to the same actionable conflict', async () => {
+    transaction.projectMember.findFirst.mockResolvedValue(null);
+    transaction.role.findFirst.mockResolvedValue({ id: 'engineer-role' });
+    transaction.user.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('duplicate', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+    await expect(
+      projects.addNamedMember(manager, 'project', { display_name: '演示成员' }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { message: expect.stringContaining('同名成员') },
+    });
+    expect(transaction.projectMember.create).not.toHaveBeenCalled();
+  });
+
   it('rejects replacing a non-engineer project role and can reactivate an ended engineer', async () => {
     transaction.user.findFirst.mockResolvedValue({ id: 'engineer' });
     transaction.projectMember.findUnique.mockResolvedValueOnce({
@@ -330,6 +433,14 @@ function membership() {
     joined_on: new Date('2020-01-01T00:00:00.000Z'),
     left_on: null,
     deleted_at: null,
-    user: { display_name: '试用工程师' },
+    user: { display_name: '试用工程师', status: 'ACTIVE' },
+  };
+}
+
+function manualMembership() {
+  return {
+    ...membership(),
+    user_id: 'manual-entry',
+    user: { display_name: '演示成员', status: 'DISABLED' },
   };
 }

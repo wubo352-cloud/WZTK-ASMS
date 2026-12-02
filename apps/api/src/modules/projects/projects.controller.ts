@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import type {
   AddProjectStageRequest,
+  CreateNamedProjectMemberRequest,
   CreateProjectCustomerRequest,
   CreateProjectRequest,
   ProjectCreateOptionsResponse,
@@ -114,6 +115,19 @@ export class ProjectsController {
   ): Promise<ProjectMemberOptionsResponse> {
     return {
       data: await this.projects.memberOptions(request.user!, projectId),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Post(':projectId/members/by-name')
+  @RequirePermission(PermissionCodes.PROJECT_MEMBER_MANAGE)
+  async addNamedMember(
+    @Param('projectId') projectId: string,
+    @Body() body: CreateNamedProjectMemberRequest,
+    @Req() request: RequestWithContext,
+  ): Promise<ProjectMemberResponse> {
+    return {
+      data: await this.projects.addNamedMember(request.user!, projectId, body),
       meta: { request_id: request.requestId ?? 'missing-request-id' },
     };
   }
