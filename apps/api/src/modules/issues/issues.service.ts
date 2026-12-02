@@ -5,9 +5,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import type {
   CreateIssueRequest,
   IssueCategory,
+  IssueRegisterRow,
   IssueStatus,
   IssueSummary,
   IssueTransitionRequest,
@@ -52,6 +54,28 @@ const ISSUE_STATUSES: readonly IssueStatus[] = [
   'CLOSED',
 ];
 
+const issueRegisterSelect = {
+  id: true,
+  project_id: true,
+  project: { select: { project_no: true, name: true } },
+  issue_no: true,
+  title: true,
+  description: true,
+  category: true,
+  risk_level: true,
+  status: true,
+  creator: { select: { display_name: true } },
+  owner: { select: { display_name: true } },
+  discovered_at: true,
+  created_at: true,
+  updated_at: true,
+  due_on: true,
+  closed_at: true,
+  root_cause: true,
+  solution: true,
+  verification_result: true,
+} as const satisfies Prisma.IssueSelect;
+
 @Injectable()
 export class IssuesService {
   constructor(
@@ -71,6 +95,18 @@ export class IssuesService {
       orderBy: [{ status: 'asc' }, { updated_at: 'desc' }],
     });
     return issues.map(toSummary);
+  }
+
+  async register(user: UserSummary): Promise<readonly IssueRegisterRow[]> {
+    const issues = await this.database.issue.findMany({
+      where: {
+        deleted_at: null,
+        project: this.projectScope.buildProjectFilter(user, 'READ'),
+      },
+      orderBy: [{ discovered_at: 'desc' }, { id: 'desc' }],
+      select: issueRegisterSelect,
+    });
+    return issues.map(toRegisterRow);
   }
 
   async create(
@@ -295,6 +331,35 @@ export class IssuesService {
   private issueNumber(clientRequestId: string): string {
     return `ISS-${createHash('sha256').update(clientRequestId).digest('hex').slice(0, 12).toUpperCase()}`;
   }
+}
+
+function toRegisterRow(
+  issue: Prisma.IssueGetPayload<{ select: typeof issueRegisterSelect }>,
+): IssueRegisterRow {
+  return {
+    id: issue.id,
+    project_id: issue.project_id,
+    project_no: issue.project.project_no,
+    project_name: issue.project.name,
+    issue_no: issue.issue_no,
+    title: issue.title,
+    description: issue.description,
+    category: issue.category,
+    risk_level: issue.risk_level,
+    status: issue.status,
+    reporter_name: issue.creator.display_name,
+    ...(issue.owner ? { owner_name: issue.owner.display_name } : {}),
+    discovered_at: issue.discovered_at.toISOString(),
+    created_at: issue.created_at.toISOString(),
+    updated_at: issue.updated_at.toISOString(),
+    ...(issue.due_on ? { due_on: dateOnly(issue.due_on) } : {}),
+    ...(issue.closed_at ? { closed_at: issue.closed_at.toISOString() } : {}),
+    ...(issue.root_cause !== null ? { root_cause: issue.root_cause } : {}),
+    ...(issue.solution !== null ? { solution: issue.solution } : {}),
+    ...(issue.verification_result !== null
+      ? { verification_result: issue.verification_result }
+      : {}),
+  };
 }
 
 function toSummary(issue: {

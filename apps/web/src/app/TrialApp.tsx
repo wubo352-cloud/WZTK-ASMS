@@ -4,6 +4,7 @@ import type {
   IssueCategory,
   IssueStatus,
   IssueSummary,
+  IssueTransitionRequest,
   ProjectDetail,
   ProjectSummary,
   ReportWorkType,
@@ -35,6 +36,8 @@ import {
   restoreSession,
   transitionIssue,
 } from '../shared/api/client';
+import { issueCategories } from './issue-labels';
+import { IssueRegister } from './IssueRegister';
 import { CreateProjectPage, ProjectManagement } from './ProjectManagement';
 
 type SessionState =
@@ -200,6 +203,7 @@ function AuthenticatedShell({
       </header>
       <nav className="main-nav" aria-label="主导航">
         <Link to="/projects">项目</Link>
+        <Link to="/issues">问题台账</Link>
         {user.role_code !== 'ENGINEER' && (
           <Link to="/dashboard">Dashboard</Link>
         )}
@@ -224,6 +228,7 @@ function AuthenticatedShell({
             path="/projects/:projectId"
             element={<ProjectPage user={user} />}
           />
+          <Route path="/issues" element={<IssueRegister />} />
           <Route
             path="/dashboard"
             element={
@@ -444,12 +449,12 @@ function ProjectWorkspace({
                 <p className="eyebrow">问题</p>
                 <h2>闭环跟踪</h2>
               </div>
+              <Link to={`/issues?project=${encodeURIComponent(project.id)}`}>
+                查看本项目台账
+              </Link>
             </div>
             {canWrite && (
-              <IssueForm
-                projectId={project.id}
-                onCreated={() => void reload()}
-              />
+              <IssueForm project={project} onCreated={() => void reload()} />
             )}
             <div className="item-list">
               {issues.map((issue) => (
@@ -618,22 +623,30 @@ function ReportForm({
 }
 
 function IssueForm({
-  projectId,
+  project,
   onCreated,
 }: {
-  projectId: string;
+  project: ProjectDetail;
   onCreated: () => void;
 }) {
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const requestIds = useRequestIds();
+  const today = shanghaiDate.format(new Date());
+  const eligibleOwners = project.members.filter(
+    (member) =>
+      (!member.account_status || member.account_status === 'ACTIVE') &&
+      member.joined_on <= today &&
+      (!member.left_on || member.left_on >= today),
+  );
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const payload = {
-      project_id: projectId,
+      project_id: project.id,
+      owner_id: String(data.get('owner_id') ?? '') || undefined,
       title: String(data.get('title')).trim(),
       description: String(data.get('description')).trim(),
       category: String(data.get('category')) as IssueCategory,
@@ -643,7 +656,7 @@ function IssueForm({
     setSubmitting(true);
     setError('');
     try {
-      await createIssue(projectId, {
+      await createIssue(project.id, {
         ...payload,
         client_request_id: requestIds.forPayload(payload),
       });
@@ -678,26 +691,40 @@ function IssueForm({
           <label>
             类别
             <select name="category">
-              <option value="MECHANICAL">机械</option>
-              <option value="ELECTRICAL">电气</option>
-              <option value="SOFTWARE">软件</option>
-              <option value="PROCESS">工艺</option>
-              <option value="QUALITY">质量</option>
-              <option value="OTHER">其他</option>
+              {Object.entries(issueCategories).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
           </label>
           <label>
             风险
-            <select name="risk_level">
+            <select name="risk_level" defaultValue="MEDIUM">
+              <option value="CRITICAL">严重</option>
               <option value="MEDIUM">中</option>
               <option value="HIGH">高</option>
               <option value="LOW">低</option>
+              <option value="NONE">无</option>
             </select>
           </label>
           <label>
             问题描述
-            <textarea name="description" rows={3} required />
+            <textarea name="description" rows={3} maxLength={10000} required />
           </label>
+          {eligibleOwners.length > 0 && (
+            <label>
+              负责人
+              <select name="owner_id" defaultValue="">
+                <option value="">暂不指定</option>
+                {eligibleOwners.map((member) => (
+                  <option key={member.user_id} value={member.user_id}>
+                    {member.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             计划处理日期
             <input type="date" name="due_on" />
@@ -738,8 +765,14 @@ function IssueItem({
   const canClose = ['AFTER_SALES_SUPERVISOR', 'PROJECT_MANAGER'].includes(
     user.role_code,
   );
-  const requiresDecision = next === 'CLOSED' || canReopen;
-  async function advance(decision?: string) {
+  const canRecordHandling = next === 'RESOLVING' || next === 'VERIFYING';
+  const needsForm = next === 'CLOSED' || canReopen || canRecordHandling;
+  async function advance(
+    notes: Pick<
+      IssueTransitionRequest,
+      'root_cause' | 'solution' | 'verification_result' | 'reopen_reason'
+    > = {},
+  ) {
     if (!next) return;
     setSubmitting(true);
     setError('');
@@ -747,10 +780,7 @@ function IssueItem({
       await transitionIssue(projectId, issue.id, {
         to_status: next,
         version: issue.version,
-        ...(decision && next === 'CLOSED'
-          ? { verification_result: decision }
-          : {}),
-        ...(decision && canReopen ? { reopen_reason: decision } : {}),
+        ...notes,
       });
       setDecisionOpen(false);
       onChanged();
@@ -784,7 +814,7 @@ function IssueItem({
               className="button-small"
               disabled={submitting}
               onClick={() => {
-                if (requiresDecision) setDecisionOpen(true);
+                if (needsForm) setDecisionOpen(true);
                 else void advance();
               }}
             >
@@ -797,33 +827,72 @@ function IssueItem({
       </div>
       {canWrite &&
         decisionOpen &&
-        requiresDecision &&
+        needsForm &&
         (next !== 'CLOSED' || canClose) && (
           <form
             className="stack-form compact-form"
             onSubmit={(event) => {
               event.preventDefault();
-              const reason = String(
-                new FormData(event.currentTarget).get('decision'),
-              ).trim();
-              if (!reason) {
+              const fields = new FormData(event.currentTarget);
+              const reason = String(fields.get('decision') ?? '').trim();
+              if (!canRecordHandling && !reason) {
                 setError(canReopen ? '请填写重开原因。' : '请填写验证结果。');
                 return;
               }
-              void advance(reason);
+              if (canRecordHandling) {
+                const cause = String(fields.get('root_cause')).trim();
+                const solution = String(fields.get('solution')).trim();
+                void advance({
+                  ...(cause ? { root_cause: cause } : {}),
+                  ...(solution ? { solution } : {}),
+                });
+              } else {
+                void advance(
+                  canReopen
+                    ? { reopen_reason: reason }
+                    : { verification_result: reason },
+                );
+              }
             }}
           >
-            <label>
-              {canReopen ? '重开原因' : '验证结果'}
-              <textarea
-                name="decision"
-                rows={3}
-                maxLength={canReopen ? 1000 : 10000}
-                required
-              />
-            </label>
+            {canRecordHandling ? (
+              <>
+                <label>
+                  原因分析
+                  <textarea
+                    name="root_cause"
+                    rows={2}
+                    maxLength={10000}
+                    defaultValue={issue.root_cause}
+                  />
+                </label>
+                <label>
+                  改善措施
+                  <textarea
+                    name="solution"
+                    rows={2}
+                    maxLength={10000}
+                    defaultValue={issue.solution}
+                  />
+                </label>
+              </>
+            ) : (
+              <label>
+                {canReopen ? '重开原因' : '验证结果'}
+                <textarea
+                  name="decision"
+                  rows={3}
+                  maxLength={canReopen ? 1000 : 10000}
+                  required
+                />
+              </label>
+            )}
             <button disabled={submitting}>
-              {canReopen ? '确认重开' : '确认关闭'}
+              {canRecordHandling
+                ? '确认流转'
+                : canReopen
+                  ? '确认重开'
+                  : '确认关闭'}
             </button>
             <button
               type="button"

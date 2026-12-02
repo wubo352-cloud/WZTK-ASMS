@@ -538,6 +538,101 @@ textarea {
   gap: 0.4rem 0.65rem;
   padding-block: 0.35rem;
 }
+.issue-register-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.85rem;
+}
+.issue-register-filters label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.issue-register-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-block: 1rem;
+}
+.issue-register-toolbar p {
+  flex: 1 1 14rem;
+  margin: 0;
+  color: var(--muted);
+}
+.issue-register-scroll {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+}
+.issue-register-scroll table {
+  width: 100%;
+  min-width: 58rem;
+  border-collapse: collapse;
+  text-align: left;
+}
+.issue-register-scroll caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.issue-register-scroll th,
+.issue-register-scroll td {
+  padding: 0.7rem 0.85rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.issue-register-scroll thead {
+  background: #f1f5fa;
+}
+.issue-register-scroll tbody th {
+  min-width: 12rem;
+  max-width: 26rem;
+}
+.issue-register-scroll tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.issue-register-scroll tbody small {
+  display: block;
+  margin-block: 0.2rem;
+  color: var(--muted);
+  font-weight: 400;
+}
+.issue-register-date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.issue-register-details {
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+}
+.issue-register-details summary {
+  width: fit-content;
+  cursor: pointer;
+  color: #164578;
+}
+.issue-register-details dl {
+  margin: 0.55rem 0 0;
+}
+.issue-register-details dt {
+  color: var(--muted);
+}
+.issue-register-details dd {
+  margin: 0 0 0.55rem;
+  font-weight: 400;
+  white-space: pre-wrap;
+}
+.issue-register-pagination {
+  justify-content: flex-end;
+  margin-bottom: 0;
+}
 .inline-create {
   margin: 1rem 0;
 }

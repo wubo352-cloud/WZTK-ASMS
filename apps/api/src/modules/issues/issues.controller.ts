@@ -11,6 +11,7 @@ import {
 import type {
   CreateIssueRequest,
   IssueListResponse,
+  IssueRegisterResponse,
   IssueResponse,
   IssueTransitionRequest,
 } from '@wztk/contracts';
@@ -21,6 +22,23 @@ import { PermissionCodes } from '../authorization/authorization.constants';
 import { RequirePermission } from '../authorization/decorators/require-permission.decorator';
 import { PermissionGuard } from '../authorization/guards/permission.guard';
 import { IssuesService } from './issues.service';
+
+@Controller('issues')
+@UseGuards(AccessTokenGuard, PermissionGuard)
+export class IssueRegisterController {
+  constructor(private readonly issues: IssuesService) {}
+
+  @Get('register')
+  @RequirePermission(PermissionCodes.ISSUE_READ)
+  async list(
+    @Req() request: RequestWithContext,
+  ): Promise<IssueRegisterResponse> {
+    return {
+      data: await this.issues.register(request.user!),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+}
 
 @Controller('projects/:projectId/issues')
 @UseGuards(AccessTokenGuard, PermissionGuard)

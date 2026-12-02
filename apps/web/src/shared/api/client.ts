@@ -11,6 +11,7 @@ import type {
   DailyReportResponse,
   DashboardResponse,
   IssueListResponse,
+  IssueRegisterResponse,
   IssueResponse,
   IssueTransitionRequest,
   LoginResponse,
@@ -222,6 +223,11 @@ export async function createReport(
 
 export async function fetchIssues(projectId: string) {
   return (await api.get<IssueListResponse>(`/projects/${projectId}/issues`))
+    .data.data;
+}
+
+export async function fetchIssueRegister(signal?: AbortSignal) {
+  return (await api.get<IssueRegisterResponse>('/issues/register', { signal }))
     .data.data;
 }
 

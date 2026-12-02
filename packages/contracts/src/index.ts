@@ -307,6 +307,31 @@ export type IssueListResponse = ApiSuccess<readonly IssueSummary[]>;
 
 export type IssueResponse = ApiSuccess<IssueSummary>;
 
+export interface IssueRegisterRow {
+  readonly id: string;
+  readonly project_id: string;
+  readonly project_no: string;
+  readonly project_name: string;
+  readonly issue_no: string;
+  readonly title: string;
+  readonly description: string;
+  readonly category: IssueCategory;
+  readonly risk_level: RiskLevel;
+  readonly status: IssueStatus;
+  readonly reporter_name?: string;
+  readonly owner_name?: string;
+  readonly discovered_at: ISODateTime;
+  readonly created_at: ISODateTime;
+  readonly updated_at: ISODateTime;
+  readonly due_on?: ISODate;
+  readonly closed_at?: ISODateTime;
+  readonly root_cause?: string;
+  readonly solution?: string;
+  readonly verification_result?: string;
+}
+
+export type IssueRegisterResponse = ApiSuccess<readonly IssueRegisterRow[]>;
+
 export interface DashboardSummary {
   readonly business_date: ISODate;
   readonly timezone: 'Asia/Shanghai';

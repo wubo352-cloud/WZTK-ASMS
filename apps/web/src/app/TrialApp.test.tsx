@@ -251,4 +251,39 @@ describe('TrialApp local forms', () => {
       verification_result: '复检通过，记录已保存',
     });
   });
+
+  it('stores analysis and corrective action when sending an issue for verification', async () => {
+    api.fetchIssues.mockResolvedValue([
+      {
+        id: 'i1',
+        issue_no: 'LOCAL-ISS-001',
+        title: '试用问题',
+        description: '仅供试用',
+        status: 'RESOLVING',
+        risk_level: 'LOW',
+        version: 4,
+      },
+    ]);
+    const user = userEvent.setup();
+    showProject();
+    await user.click(
+      await screen.findByRole('button', { name: '流转至 待验证' }),
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: '原因分析' }),
+      '定位基准偏移',
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: '改善措施' }),
+      '校准夹具',
+    );
+    await user.click(screen.getByRole('button', { name: '确认流转' }));
+
+    expect(api.transitionIssue).toHaveBeenCalledWith('p1', 'i1', {
+      to_status: 'VERIFYING',
+      version: 4,
+      root_cause: '定位基准偏移',
+      solution: '校准夹具',
+    });
+  });
 });

@@ -11,6 +11,8 @@ const launcher = fileURLToPath(
 const password = process.env.WZTK_TRIAL_SMOKE_PASSWORD;
 const projectNo = `LOCAL-SMOKE-${randomUUID().slice(0, 8).toUpperCase()}`;
 const namedMemberDisplay = `虚构验收成员 ${projectNo.slice(-8)}`;
+const rootCause = '虚构原因：工位触发阈值设置偏低。';
+const solution = '虚构措施：调整触发阈值并复测。';
 const verificationResult = '模拟连续试运行通过，测试物料复核完成。';
 
 async function request(path, status, { method = 'GET', session, body } = {}) {
@@ -99,6 +101,7 @@ async function withTrialApp(run) {
 async function runBusinessFlow(sessions) {
   assert.equal((await request('/health', 200)).status, 'ok');
   await request('/projects', 401);
+  await request('/issues/register', 401);
 
   const supervisor = await login(
     'supervisor.local',
@@ -261,6 +264,7 @@ async function runBusinessFlow(sessions) {
       description: '使用虚构物料模拟误检并验证闭环。',
       category: 'QUALITY',
       risk_level: 'HIGH',
+      due_on: before.business_date,
       client_request_id: randomUUID(),
     },
   });
@@ -277,6 +281,8 @@ async function runBusinessFlow(sessions) {
   const close = {
     to_status: 'CLOSED',
     version: issue.version,
+    root_cause: rootCause,
+    solution,
     verification_result: verificationResult,
   };
   await request(transitionUrl, 403, {
@@ -292,6 +298,47 @@ async function runBusinessFlow(sessions) {
   assert.equal(issue.status, 'CLOSED');
   assert.equal(issue.verification_result, verificationResult);
 
+  const engineerProfile = await request('/users/me', 200, {
+    session: engineer,
+  });
+  const register = await request('/issues/register', 200, {
+    session: supervisor,
+  });
+  const registeredIssue = register.find((item) => item.id === issue.id);
+  assert.ok(registeredIssue, '主管台账缺少刚关闭的问题');
+  assert.equal(registeredIssue.project_id, project.id);
+  assert.equal(registeredIssue.project_no, projectNo);
+  assert.equal(registeredIssue.project_name, newProject.name);
+  assert.equal(registeredIssue.issue_no, issue.issue_no);
+  assert.equal(registeredIssue.title, issue.title);
+  assert.equal(registeredIssue.description, issue.description);
+  assert.equal(registeredIssue.category, 'QUALITY');
+  assert.equal(registeredIssue.risk_level, 'HIGH');
+  assert.equal(registeredIssue.status, 'CLOSED');
+  assert.equal(registeredIssue.reporter_name, engineerProfile.display_name);
+  assert.equal(registeredIssue.owner_name, engineerProfile.display_name);
+  assert.equal(registeredIssue.due_on, before.business_date);
+  assert.ok(Number.isFinite(Date.parse(registeredIssue.created_at)));
+  assert.ok(Number.isFinite(Date.parse(registeredIssue.updated_at)));
+  assert.ok(Number.isFinite(Date.parse(registeredIssue.closed_at)));
+  assert.equal(registeredIssue.root_cause, rootCause);
+  assert.equal(registeredIssue.solution, solution);
+  assert.equal(registeredIssue.verification_result, verificationResult);
+
+  const memberRegister = await request('/issues/register', 200, {
+    session: engineer,
+  });
+  assert.ok(memberRegister.some((item) => item.id === issue.id));
+  await request(memberUrl, 204, { method: 'DELETE', session: manager });
+  try {
+    const limitedRegister = await request('/issues/register', 200, {
+      session: engineer,
+    });
+    assert.ok(limitedRegister.every((item) => item.project_id !== project.id));
+  } finally {
+    await request(memberUrl, 200, { method: 'PUT', session: manager });
+  }
+
   await request('/dashboard', 403, { session: engineer });
   const after = await request('/dashboard', 200, { session: executive });
   assert.equal(after.project_total, before.project_total + 1);
@@ -301,7 +348,7 @@ async function runBusinessFlow(sessions) {
   }
   assert.ok(after.risk_projects.some((item) => item.id === project.id));
   console.log(
-    '新建客户、项目开通、按姓名添加成员、成员移除与恢复、日报、问题闭环和 Dashboard 检查通过。',
+    '新建客户、项目开通、按姓名添加成员、成员移除与恢复、日报、问题闭环与台账、Dashboard 检查通过。',
   );
 
   return {
