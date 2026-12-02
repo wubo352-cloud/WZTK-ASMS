@@ -8,7 +8,8 @@ import { IssueRegister } from './IssueRegister';
 
 const fixtures = vi.hoisted(() => ({
   fetch: vi.fn(),
-  download: vi.fn(),
+  download:
+    vi.fn<(filename: string, rows: readonly (readonly string[])[]) => void>(),
 }));
 
 vi.mock('../shared/api/client', () => ({
@@ -59,12 +60,33 @@ const pending: IssueRegisterRow = {
   verification_result: undefined,
 };
 
+const anotherProject: IssueRegisterRow = {
+  ...resolved,
+  id: 'issue-3',
+  project_id: 'project-3',
+  project_no: 'LOCAL-003',
+  project_name: '试用输送设备',
+  issue_no: 'ISS-003',
+  title: '复核定位机构',
+};
+
 function showRegister(entry = '/issues') {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <IssueRegister />
     </MemoryRouter>,
   );
+}
+
+async function openExportPicker(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: '导出 CSV' }));
+  return within(screen.getByRole('region', { name: '选择导出项目' }));
+}
+
+function downloadedRows() {
+  expect(fixtures.download).toHaveBeenCalledTimes(1);
+  expect(fixtures.download.mock.lastCall?.[0]).toMatch(/^问题台账-.*\.csv$/);
+  return fixtures.download.mock.lastCall?.[1].slice(1) ?? [];
 }
 
 describe('IssueRegister', () => {
@@ -85,11 +107,67 @@ describe('IssueRegister', () => {
     expect(within(table).getByText('复测尺寸合格')).toBeVisible();
   });
 
-  it('filters by project and keyword and exports the matching rows with review fields', async () => {
+  it('requires the user to pick a project and exports only that project', async () => {
     const user = userEvent.setup();
+    showRegister();
+    await screen.findByRole('table');
+
+    const picker = await openExportPicker(user);
+    const assembly = picker.getByRole('checkbox', {
+      name: /LOCAL-001.*试用装配设备/,
+    });
+    const inspection = picker.getByRole('checkbox', {
+      name: /LOCAL-002.*试用检测设备/,
+    });
+    const confirm = picker.getByRole('button', { name: '确认导出' });
+
+    expect(assembly).not.toBeChecked();
+    expect(inspection).not.toBeChecked();
+    expect(confirm).toBeDisabled();
+    expect(fixtures.download).not.toHaveBeenCalled();
+
+    await user.click(inspection);
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    expect(downloadedRows().map((row) => row[2])).toEqual(['ISS-002']);
+  });
+
+  it('preselects the project from the URL and keeps every non-project filter for export', async () => {
+    const user = userEvent.setup();
+    fixtures.fetch.mockResolvedValue([
+      resolved,
+      pending,
+      anotherProject,
+      {
+        ...anotherProject,
+        id: 'issue-risk',
+        issue_no: 'ISS-RISK',
+        risk_level: 'LOW',
+      },
+      {
+        ...anotherProject,
+        id: 'issue-status',
+        issue_no: 'ISS-STATUS',
+        status: 'OPEN',
+      },
+      {
+        ...anotherProject,
+        id: 'issue-category',
+        issue_no: 'ISS-CATEGORY',
+        category: 'SOFTWARE',
+      },
+      {
+        ...anotherProject,
+        id: 'issue-keyword',
+        issue_no: 'ISS-KEYWORD',
+        title: '清点工件',
+        description: '排查混料',
+      },
+    ]);
     showRegister('/issues?project=project-1');
     const table = await screen.findByRole('table');
     expect(within(table).queryByText('扫码等待超时')).toBeNull();
+    expect(within(table).queryByText('复核定位机构')).toBeNull();
     await user.type(
       screen.getByRole('searchbox', { name: '搜索问题' }),
       '定位',
@@ -98,34 +176,78 @@ describe('IssueRegister', () => {
       screen.getByRole('combobox', { name: '状态' }),
       'CLOSED',
     );
-    await user.click(screen.getByRole('button', { name: '导出 CSV' }));
-    const call = fixtures.download.mock.calls[0];
-    expect(call?.[0]).toMatch(/^问题台账-.*\.csv$/);
-    expect(call?.[1]).toHaveLength(2);
-    expect(call?.[1][1]).toContain('更换工装后基准未重新标定');
-    expect(call?.[1][1]).toContain('重新标定并补充换型点检');
-    expect(call?.[1][1]).toContain('复测尺寸合格');
-    expect(call?.[1][1]).toContain('2026-12-02 10:01');
     await user.selectOptions(
       screen.getByRole('combobox', { name: '风险' }),
-      'LOW',
+      'HIGH',
     );
-    expect(screen.getByRole('button', { name: '导出 CSV' })).toBeDisabled();
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: '类别' }),
+      'MECHANICAL',
+    );
+
+    const picker = await openExportPicker(user);
+    expect(
+      picker.getByRole('checkbox', { name: /LOCAL-001.*试用装配设备/ }),
+    ).toBeChecked();
+    expect(picker.queryByRole('checkbox', { name: /LOCAL-002/ })).toBeNull();
+    const conveyor = picker.getByRole('checkbox', {
+      name: /LOCAL-003.*试用输送设备/,
+    });
+    expect(conveyor).not.toBeChecked();
+    await user.click(conveyor);
+    await user.click(picker.getByRole('button', { name: '确认导出' }));
+
+    const rows = downloadedRows();
+    expect(rows.map((row) => row[2]).sort()).toEqual(['ISS-001', 'ISS-003']);
+    expect(rows.find((row) => row[2] === 'ISS-001')).toEqual(
+      expect.arrayContaining([
+        '更换工装后基准未重新标定',
+        '重新标定并补充换型点检',
+        '复测尺寸合格',
+        '2026-12-02 10:01',
+      ]),
+    );
+    expect(screen.getByRole('combobox', { name: '项目' })).toHaveValue(
+      'project-1',
+    );
   });
 
-  it('exports every matching issue across pages', async () => {
+  it('exports all issues for multiple selected projects across pages', async () => {
     const user = userEvent.setup();
-    fixtures.fetch.mockResolvedValue(
-      Array.from({ length: 29 }, (_, index) => ({
+    fixtures.fetch.mockResolvedValue([
+      resolved,
+      ...Array.from({ length: 29 }, (_, index) => ({
         ...pending,
-        id: `issue-${index}`,
-        issue_no: `ISS-${index}`,
+        id: `issue-page-${index}`,
+        issue_no: `ISS-PAGE-${index}`,
       })),
-    );
+      anotherProject,
+    ]);
     showRegister();
-    await screen.findByRole('table');
+    const table = await screen.findByRole('table');
     expect(screen.getByText('第 1 / 2 页')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '导出 CSV' }));
-    expect(fixtures.download.mock.calls[0]?.[1]).toHaveLength(30);
+    await user.click(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.getByText('第 2 / 2 页')).toBeVisible();
+    expect(within(table).queryByText('ISS-PAGE-0')).toBeNull();
+
+    const picker = await openExportPicker(user);
+    await user.click(
+      picker.getByRole('checkbox', { name: /LOCAL-001.*试用装配设备/ }),
+    );
+    await user.click(
+      picker.getByRole('checkbox', { name: /LOCAL-002.*试用检测设备/ }),
+    );
+    await user.click(picker.getByRole('button', { name: '确认导出' }));
+
+    expect(
+      downloadedRows()
+        .map((row) => row[2])
+        .sort(),
+    ).toEqual(
+      [
+        'ISS-001',
+        ...Array.from({ length: 29 }, (_, index) => `ISS-PAGE-${index}`),
+      ].sort(),
+    );
   });
 });

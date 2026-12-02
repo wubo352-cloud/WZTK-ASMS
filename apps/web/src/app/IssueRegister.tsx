@@ -1,5 +1,5 @@
 import type { IssueRegisterRow, IssueStatus, RiskLevel } from '@wztk/contracts';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { errorMessage, fetchIssueRegister } from '../shared/api/client';
@@ -100,6 +100,11 @@ export function IssueRegister() {
   const [risk, setRisk] = useState('');
   const [category, setCategory] = useState('');
   const [page, setPage] = useState(1);
+  const [exportProjects, setExportProjects] =
+    useState<ReadonlySet<string> | null>(null);
+  const exportTrigger = useRef<HTMLButtonElement>(null);
+  const exportTitle = useRef<HTMLHeadingElement>(null);
+  const exportOpen = exportProjects !== null;
 
   useEffect(() => {
     const request = new AbortController();
@@ -119,6 +124,10 @@ export function IssueRegister() {
     return () => request.abort();
   }, [revision]);
 
+  useEffect(() => {
+    if (exportOpen) exportTitle.current?.focus();
+  }, [exportOpen]);
+
   const query = keyword.trim().toLocaleLowerCase();
   const projects = new Map(
     (rows ?? []).map((row) => [
@@ -129,9 +138,8 @@ export function IssueRegister() {
   const projectOptions = [...projects.entries()].sort((left, right) =>
     left[1].localeCompare(right[1], 'zh-CN'),
   );
-  const filtered = (rows ?? []).filter(
+  const matchingRows = (rows ?? []).filter(
     (row) =>
-      (!projectId || row.project_id === projectId) &&
       (!status ||
         (status === 'UNCLOSED'
           ? row.status !== 'CLOSED'
@@ -150,6 +158,23 @@ export function IssueRegister() {
           row.solution,
         ].some((value) => value?.toLocaleLowerCase().includes(query))),
   );
+  const filtered = projectId
+    ? matchingRows.filter((row) => row.project_id === projectId)
+    : matchingRows;
+  const exportCounts = new Map<string, number>();
+  for (const row of matchingRows) {
+    exportCounts.set(
+      row.project_id,
+      (exportCounts.get(row.project_id) ?? 0) + 1,
+    );
+  }
+  const exportOptions = projectOptions.filter(([id]) => exportCounts.has(id));
+  const selectedProjectCount = exportOptions.filter(([id]) =>
+    exportProjects?.has(id),
+  ).length;
+  const selectedRows = exportProjects
+    ? matchingRows.filter((row) => exportProjects.has(row.project_id))
+    : [];
   const done = filtered.filter((row) => row.status === 'CLOSED').length;
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -159,9 +184,15 @@ export function IssueRegister() {
   );
 
   function refresh() {
+    setExportProjects(null);
     setError('');
     setLoading(true);
     setRevision((value) => value + 1);
+  }
+
+  function closeExport() {
+    setExportProjects(null);
+    exportTrigger.current?.focus();
   }
 
   return (
@@ -277,17 +308,110 @@ export function IssueRegister() {
           </button>
           <button
             type="button"
-            disabled={loading || filtered.length === 0}
-            onClick={() =>
-              downloadIssueRegisterCsv(
-                `问题台账-${localDate.format(new Date())}.csv`,
-                exportRows(filtered),
-              )
-            }
+            ref={exportTrigger}
+            aria-expanded={exportOpen}
+            aria-controls={exportOpen ? 'issue-export-projects' : undefined}
+            disabled={loading || (!exportOpen && matchingRows.length === 0)}
+            onClick={() => {
+              if (exportOpen) closeExport();
+              else
+                setExportProjects(
+                  new Set(exportCounts.has(projectId) ? [projectId] : []),
+                );
+            }}
           >
             导出 CSV
           </button>
         </div>
+        {exportOpen && (
+          <section
+            id="issue-export-projects"
+            className="issue-export-panel"
+            aria-labelledby="issue-export-title"
+          >
+            <h2 id="issue-export-title" ref={exportTitle} tabIndex={-1}>
+              选择导出项目
+            </h2>
+            <p>导出保留当前搜索、状态、风险和类别条件，项目范围以勾选为准。</p>
+            {exportOptions.length > 0 ? (
+              <>
+                <div className="issue-export-actions">
+                  <button
+                    type="button"
+                    className="button-secondary button-small"
+                    disabled={selectedProjectCount === exportOptions.length}
+                    onClick={() =>
+                      setExportProjects(
+                        new Set(exportOptions.map(([id]) => id)),
+                      )
+                    }
+                  >
+                    全选
+                  </button>
+                  <button
+                    type="button"
+                    className="button-secondary button-small"
+                    disabled={selectedProjectCount === 0}
+                    onClick={() => setExportProjects(new Set())}
+                  >
+                    清空
+                  </button>
+                </div>
+                <div
+                  className="issue-export-options"
+                  role="group"
+                  aria-label="可导出的项目"
+                  tabIndex={0}
+                >
+                  {exportOptions.map(([id, label]) => (
+                    <label key={id}>
+                      <input
+                        type="checkbox"
+                        checked={exportProjects.has(id)}
+                        onChange={(event) => {
+                          const selected = new Set(exportProjects);
+                          if (event.target.checked) selected.add(id);
+                          else selected.delete(id);
+                          setExportProjects(selected);
+                        }}
+                      />
+                      <span>{label}</span>
+                      <small>{exportCounts.get(id)} 条</small>
+                    </label>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p>当前筛选条件没有可导出的问题。</p>
+            )}
+            <div className="issue-export-actions">
+              <p role="status">
+                已选 {selectedProjectCount} 个项目，共 {selectedRows.length}{' '}
+                条问题
+              </p>
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={closeExport}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={loading || selectedRows.length === 0}
+                onClick={() => {
+                  downloadIssueRegisterCsv(
+                    `问题台账-${localDate.format(new Date())}.csv`,
+                    exportRows(selectedRows),
+                  );
+                  closeExport();
+                }}
+              >
+                确认导出
+              </button>
+            </div>
+          </section>
+        )}
         {error && (
           <p role="alert" className="form-error">
             {error}
