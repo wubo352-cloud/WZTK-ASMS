@@ -1,4 +1,5 @@
 import type { IssueAttachmentSummary } from '@wztk/contracts';
+import { isAxiosError } from 'axios';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import {
@@ -10,7 +11,13 @@ import {
 import './issue-attachments.css';
 
 const maxBytes = 4 * 1024 * 1024;
+const preferredBytes = 768 * 1024;
 const imageFormats = ['image/jpeg', 'image/png', 'image/webp'];
+
+interface TransferProgress {
+  readonly loaded: number;
+  readonly total?: number;
+}
 
 export function IssueAttachments({
   projectId,
@@ -23,29 +30,44 @@ export function IssueAttachments({
 }) {
   const [open, setOpen] = useState(false);
   const [images, setImages] = useState<readonly IssueAttachmentSummary[]>();
-  const [saving, setSaving] = useState(false);
+  const [listError, setListError] = useState('');
+  const [listVersion, setListVersion] = useState(0);
+  const [source, setSource] = useState<File>();
+  const [prepared, setPrepared] = useState<File>();
+  const [phase, setPhase] = useState<'idle' | 'preparing' | 'uploading'>(
+    'idle',
+  );
+  const [progress, setProgress] = useState<TransferProgress>();
   const [loadingImage, setLoadingImage] = useState<string>();
-  const [success, setSuccess] = useState('');
+  const [notice, setNotice] = useState('');
+  const [uploadError, setUploadError] = useState('');
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<{ url: string; label: string }>();
+  const listRequest = useRef<AbortController>(null);
+  const uploadRequest = useRef<AbortController>(null);
   const previewRequest = useRef<AbortController>(null);
+
+  const busy = phase !== 'idle';
 
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
+    listRequest.current = controller;
     void fetchIssueAttachments(projectId, issueId, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) setImages(result);
       })
       .catch((caught: unknown) => {
-        if (!controller.signal.aborted) setError(errorMessage(caught));
+        if (!controller.signal.aborted) setListError(errorMessage(caught));
       });
     return () => controller.abort();
-  }, [open, projectId, issueId]);
+  }, [open, projectId, issueId, listVersion]);
 
   useEffect(
     () => () => {
       previewRequest.current?.abort();
+      uploadRequest.current?.abort();
+      uploadRequest.current = null;
     },
     [],
   );
@@ -59,34 +81,63 @@ export function IssueAttachments({
 
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
-    const form = event.currentTarget;
-    const original = new FormData(form).get('image');
-    if (!(original instanceof File) || original.size === 0) {
-      setError('请选择现场照片或报警截图。');
+    if (uploadRequest.current) return;
+    if (!source?.size) {
+      setUploadError('请选择现场照片或报警截图。');
       return;
     }
-    setError('');
-    setSuccess('');
-    setSaving(true);
+    const form = event.currentTarget;
+    const controller = new AbortController();
+    uploadRequest.current = controller;
+    setUploadError('');
+    setNotice('');
+    setProgress(undefined);
+    setPhase(prepared ? 'uploading' : 'preparing');
     try {
-      const file = await prepareImage(original);
-      const record = await uploadIssueAttachment(projectId, issueId, file);
+      const file = prepared ?? (await prepareImage(source));
+      if (controller.signal.aborted) return;
+      setPrepared(file);
+      setPhase('uploading');
+      const record = await uploadIssueAttachment(projectId, issueId, file, {
+        signal: controller.signal,
+        onProgress(loaded, total) {
+          if (!controller.signal.aborted) setProgress({ loaded, total });
+        },
+      });
+      if (controller.signal.aborted) return;
+      listRequest.current?.abort();
       setImages((existing) => [
         record,
         ...(existing ?? []).filter(({ id }) => id !== record.id),
       ]);
+      setListError('');
+      setListVersion((version) => version + 1);
       form.reset();
-      setSuccess('照片已保存到此问题。');
+      setSource(undefined);
+      setPrepared(undefined);
+      setNotice('照片已保存到此问题。');
     } catch (caught) {
-      setError(
-        caught instanceof ImagePreparationError
-          ? caught.message
-          : errorMessage(caught),
-      );
+      if (!controller.signal.aborted) setUploadError(uploadFailure(caught));
     } finally {
-      setSaving(false);
+      if (uploadRequest.current === controller) {
+        uploadRequest.current = null;
+        setPhase('idle');
+        setProgress(undefined);
+      }
     }
+  }
+
+  function cancelUpload() {
+    uploadRequest.current?.abort();
+    uploadRequest.current = null;
+    setPhase('idle');
+    setProgress(undefined);
+    setNotice('已取消当前上传。图片已保留，可以重试。');
+  }
+
+  function reloadImages() {
+    setListError('');
+    setListVersion((version) => version + 1);
   }
 
   async function view(image: IssueAttachmentSummary) {
@@ -123,12 +174,25 @@ export function IssueAttachments({
           previewRequest.current?.abort();
           setPreview(undefined);
           setError('');
-          setSuccess('');
         }
       }}
     >
       <summary>照片与报警截图</summary>
-      {open && !images && !error && <p role="status">正在读取附件…</p>}
+      {open && !images && !listError && <p role="status">正在读取附件…</p>}
+      {listError && (
+        <div className="issue-upload-actions">
+          <p role="alert" className="form-error">
+            {listError}
+          </p>
+          <button
+            type="button"
+            className="button-secondary button-small"
+            onClick={reloadImages}
+          >
+            重试读取附件
+          </button>
+        </div>
+      )}
       {images?.length === 0 && <p className="muted">暂无照片。</p>}
       {!!images?.length && (
         <ul className="issue-image-list">
@@ -182,17 +246,45 @@ export function IssueAttachments({
               type="file"
               name="image"
               accept="image/*"
-              required
-              disabled={saving || !images}
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (!file) return;
+                setSource(file);
+                setPrepared(undefined);
+                setUploadError('');
+                setNotice('');
+              }}
             />
           </label>
           <small>支持 JPEG、PNG、WebP。较大的图片会在手机上缩小后上传。</small>
-          <button type="submit" disabled={saving || !images}>
-            {saving ? '正在保存…' : '上传图片'}
-          </button>
+          {prepared && (
+            <small>上传大小 {formatTransferSize(prepared.size)}</small>
+          )}
+          {phase === 'preparing' && <p role="status">正在准备图片…</p>}
+          {phase === 'uploading' && <UploadProgress progress={progress} />}
+          <div className="issue-upload-actions">
+            <button type="submit" disabled={busy || !source}>
+              {busy ? '上传图片中…' : prepared ? '重试上传' : '上传图片'}
+            </button>
+            {phase === 'uploading' && (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={cancelUpload}
+              >
+                取消上传
+              </button>
+            )}
+          </div>
+          {notice && <p role="status">{notice}</p>}
+          {uploadError && (
+            <p role="alert" className="form-error">
+              {uploadError}
+            </p>
+          )}
         </form>
       )}
-      {success && <p role="status">{success}</p>}
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -200,6 +292,47 @@ export function IssueAttachments({
       )}
     </details>
   );
+}
+
+function UploadProgress({ progress }: { progress?: TransferProgress }) {
+  const loaded = progress?.loaded ?? 0;
+  const total = progress?.total;
+  const percent = total
+    ? Math.min(100, Math.floor((loaded / total) * 100))
+    : undefined;
+  return (
+    <div className="issue-upload-progress">
+      <progress aria-label="上传进度" max={100} value={percent} />
+      <p role="status">
+        {percent === 100
+          ? '图片已发送，正在等待服务器保存…'
+          : total
+            ? `已上传 ${formatTransferSize(loaded)} / ${formatTransferSize(total)}（${percent}%）`
+            : loaded > 0
+              ? `已上传 ${formatTransferSize(loaded)}`
+              : '正在连接，等待上传进度…'}
+      </p>
+    </div>
+  );
+}
+
+function formatTransferSize(bytes: number): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    : `${Math.ceil(bytes / 1024)} KB`;
+}
+
+function uploadFailure(caught: unknown): string {
+  if (caught instanceof ImagePreparationError) return caught.message;
+  if (isAxiosError(caught)) {
+    if (caught.code === 'ECONNABORTED' || caught.code === 'ETIMEDOUT') {
+      return '上传超时。图片已保留，可在网络稳定后重试。';
+    }
+    if (caught.code === 'ERR_NETWORK' || !caught.response) {
+      return '网络连接中断。图片已保留，可在网络恢复后重试。';
+    }
+  }
+  return `${errorMessage(caught)} 图片已保留，可重试或重新选图。`;
 }
 
 class ImagePreparationError extends Error {}
@@ -216,12 +349,11 @@ async function prepareImage(file: File): Promise<File> {
     if (photo.naturalWidth === 0 || photo.naturalHeight === 0) {
       throw new Error('Empty image');
     }
-    if (
+    const canKeepOriginal =
       file.size <= maxBytes &&
       photo.naturalWidth * photo.naturalHeight <= 24_000_000 &&
-      imageFormats.includes(file.type)
-    )
-      return file;
+      imageFormats.includes(file.type);
+    if (canKeepOriginal && file.size <= preferredBytes) return file;
     const scale = Math.min(
       1,
       2000 / Math.max(photo.naturalWidth, photo.naturalHeight),
@@ -234,9 +366,12 @@ async function prepareImage(file: File): Promise<File> {
     context.fillStyle = '#fff';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(photo, 0, 0, canvas.width, canvas.height);
-    const resized = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/jpeg', 0.86),
-    );
+    let resized = await jpegBlob(canvas, 0.86);
+    if (resized && resized.size > preferredBytes) {
+      const compressed = await jpegBlob(canvas, 0.72);
+      if (compressed && compressed.size < resized.size) resized = compressed;
+    }
+    if (canKeepOriginal && (!resized || resized.size >= file.size)) return file;
     if (!resized || resized.size > maxBytes) throw new Error('Image too large');
     return new File([resized], `${file.name.replace(/\.[^.]+$/, '')}.jpg`, {
       type: 'image/jpeg',
@@ -248,4 +383,13 @@ async function prepareImage(file: File): Promise<File> {
   } finally {
     URL.revokeObjectURL(original);
   }
+}
+
+function jpegBlob(
+  canvas: HTMLCanvasElement,
+  quality: number,
+): Promise<Blob | null> {
+  return new Promise((resolve) =>
+    canvas.toBlob(resolve, 'image/jpeg', quality),
+  );
 }

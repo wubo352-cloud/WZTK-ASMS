@@ -1,5 +1,5 @@
 import type { IssueStatus, IssueWeeklyReport } from '@wztk/contracts';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { errorMessage, fetchIssueWeeklyReport } from '../shared/api/client';
 import { issueStatuses } from './issue-register-labels';
@@ -8,7 +8,10 @@ import {
   selectedWeeklyRows,
   weeklyCounts,
 } from './issue-weekly-data';
-import { downloadIssueWeeklyXlsx } from './issue-weekly-xlsx';
+import {
+  type IssueWeeklyDownload,
+  prepareIssueWeeklyDownload,
+} from './issue-weekly-xlsx';
 
 function sixDaysBefore(today: string): string {
   const date = new Date(`${today}T00:00:00.000Z`);
@@ -226,24 +229,95 @@ export function IssueWeeklyPanel({
               )}
             </>
           )}
-          <button
-            type="button"
-            disabled={!selected.size}
-            onClick={() => {
-              downloadIssueWeeklyXlsx(
-                `问题周报-${displayedReport.start}-${displayedReport.end}.xlsx`,
-                buildIssueWeeklySheets(
-                  displayedReport,
-                  selected,
-                  closingStatus,
-                ),
-              );
-            }}
-          >
-            下载周报 XLSX
-          </button>
+          {selected.size > 0 ? (
+            <WeeklyDownload
+              report={displayedReport}
+              projectIds={selected}
+              closingStatus={closingStatus}
+            />
+          ) : (
+            <p>勾选周报项目后即可下载。</p>
+          )}
         </>
       )}
     </details>
+  );
+}
+
+interface DownloadOptions {
+  readonly report: IssueWeeklyReport;
+  readonly projectIds: ReadonlySet<string>;
+  readonly closingStatus: IssueStatus | '';
+}
+
+function WeeklyDownload({
+  report,
+  projectIds,
+  closingStatus,
+}: DownloadOptions) {
+  const [prepared, setPrepared] = useState<
+    DownloadOptions & { file?: IssueWeeklyDownload }
+  >();
+  const instructionId = useId();
+
+  useEffect(() => {
+    let file: IssueWeeklyDownload | undefined;
+    try {
+      file = prepareIssueWeeklyDownload(
+        `问题周报-${report.start}-${report.end}.xlsx`,
+        buildIssueWeeklySheets(report, projectIds, closingStatus),
+      );
+    } catch {
+      // Keep the preview available if this browser cannot prepare a file.
+    }
+    setPrepared({ report, projectIds, closingStatus, file });
+    return () => file?.release();
+  }, [report, projectIds, closingStatus]);
+
+  if (
+    prepared?.report !== report ||
+    prepared.projectIds !== projectIds ||
+    prepared.closingStatus !== closingStatus
+  ) {
+    return <p role="status">正在准备周报文件…</p>;
+  }
+
+  const file = prepared.file;
+  if (!file) {
+    return (
+      <p role="alert" className="form-error">
+        当前浏览器无法准备 Excel 文件，请用系统浏览器打开此页面后重试。
+      </p>
+    );
+  }
+
+  return (
+    <>
+      <div className="issue-export-actions">
+        <a
+          className="project-create-link"
+          href={file.url}
+          download={file.filename}
+          aria-describedby={instructionId}
+          onClick={file.retain}
+          onAuxClick={file.retain}
+        >
+          下载周报 XLSX
+        </a>
+        <a
+          href={file.url}
+          target="_blank"
+          rel="noopener"
+          aria-describedby={instructionId}
+          onClick={file.retain}
+          onAuxClick={file.retain}
+        >
+          打开文件或另存为
+        </a>
+      </div>
+      <p id={instructionId}>
+        若手机打开了预览，请使用浏览器的分享或另存为功能保存。应用内浏览器无法保存时，可在系统浏览器中打开本页重试。
+      </p>
+    </>
   );
 }

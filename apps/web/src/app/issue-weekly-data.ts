@@ -76,6 +76,7 @@ export function buildIssueWeeklySheets(
   return [
     {
       name: '周报摘要',
+      columnWidths: [20, 22, 18, 16, 16],
       rows: [
         ['问题周报', report.start, report.end],
         [
@@ -102,6 +103,7 @@ export function buildIssueWeeklySheets(
     },
     {
       name: '项目汇总',
+      columnWidths: [24, 36, 16, 16, 18, 18, 16, 16, 16, 16, 16, 16],
       rows: [
         [
           '项目编号',
@@ -127,6 +129,10 @@ export function buildIssueWeeklySheets(
     },
     {
       name: '问题明细',
+      columnWidths: [
+        24, 36, 22, 40, 26, 26, 22, 22, 14, 12, 14, 14, 14, 14, 14, 16, 18, 18,
+        31, 31, 16, 16, 23, 42, 42, 42, 42, 32,
+      ],
       rows: [
         [
           '项目编号',

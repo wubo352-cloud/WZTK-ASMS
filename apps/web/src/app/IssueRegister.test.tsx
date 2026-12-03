@@ -15,7 +15,7 @@ import { IssueRegister } from './IssueRegister';
 const fixtures = vi.hoisted(() => ({
   fetch: vi.fn(),
   fetchWeek: vi.fn(),
-  downloadWorkbook: vi.fn(),
+  prepareWorkbook: vi.fn(),
   download:
     vi.fn<(filename: string, rows: readonly (readonly string[])[]) => void>(),
 }));
@@ -29,7 +29,7 @@ vi.mock('./issue-register-export', () => ({
   downloadIssueRegisterCsv: fixtures.download,
 }));
 vi.mock('./issue-weekly-xlsx', () => ({
-  downloadIssueWeeklyXlsx: fixtures.downloadWorkbook,
+  prepareIssueWeeklyDownload: fixtures.prepareWorkbook,
 }));
 
 const resolved: IssueRegisterRow = {
@@ -108,7 +108,7 @@ describe('IssueRegister', () => {
     fixtures.fetch.mockReset().mockResolvedValue([resolved, pending]);
     fixtures.download.mockReset();
     fixtures.fetchWeek.mockReset();
-    fixtures.downloadWorkbook.mockReset();
+    fixtures.prepareWorkbook.mockReset();
   });
   afterEach(() => {
     cleanup();
@@ -297,6 +297,12 @@ describe('IssueRegister', () => {
       totals: { opening: 1, created: 1, closed: 1, reopened: 1, closing: 2 },
     };
     fixtures.fetchWeek.mockResolvedValue(week);
+    fixtures.prepareWorkbook.mockImplementation((filename: string) => ({
+      filename,
+      url: 'blob:weekly-download',
+      retain: vi.fn(),
+      release: vi.fn(),
+    }));
     const user = userEvent.setup();
     showRegister('/issues?project=project-2');
     await user.click(screen.getByText('问题周报与 Excel 导出'));
@@ -312,16 +318,21 @@ describe('IssueRegister', () => {
       screen.getByRole('combobox', { name: '期末状态' }),
       'OPEN',
     );
-    await user.click(screen.getByRole('button', { name: '下载周报 XLSX' }));
+    const download = await screen.findByRole('link', { name: '下载周报 XLSX' });
+    expect(download).toHaveAttribute(
+      'download',
+      '问题周报-2026-11-27-2026-12-03.xlsx',
+    );
+    expect(download).toHaveAttribute('href', 'blob:weekly-download');
     expect(fixtures.fetchWeek).toHaveBeenCalledWith(
       week.start,
       week.end,
       expect.any(AbortSignal),
     );
-    expect(fixtures.downloadWorkbook).toHaveBeenCalledWith(
+    expect(fixtures.prepareWorkbook).toHaveBeenLastCalledWith(
       '问题周报-2026-11-27-2026-12-03.xlsx',
       expect.arrayContaining([
-        {
+        expect.objectContaining({
           name: '问题明细',
           rows: [
             expect.any(Array),
@@ -331,7 +342,7 @@ describe('IssueRegister', () => {
               '2026-12-03 13:00',
             ]),
           ],
-        },
+        }),
       ]),
     );
   });

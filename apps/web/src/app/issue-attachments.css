@@ -29,6 +29,20 @@
   max-width: 100%;
 }
 
+.issue-upload-progress progress {
+  display: block;
+  width: 100%;
+  height: 0.8rem;
+  accent-color: var(--brand, #155da6);
+}
+
+.issue-upload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
 .issue-image-preview {
   margin: 10px 0;
 }

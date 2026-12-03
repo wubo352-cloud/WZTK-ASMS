@@ -3,6 +3,7 @@ export type XlsxCell = string | number;
 export interface XlsxSheet {
   readonly name: string;
   readonly rows: readonly (readonly XlsxCell[])[];
+  readonly columnWidths?: readonly number[];
 }
 
 const xmlDeclaration =
@@ -41,7 +42,13 @@ function columnLabel(index: number): string {
   return label;
 }
 
-function sheetXml(rows: XlsxSheet['rows']): string {
+function sheetXml({ rows, columnWidths }: XlsxSheet): string {
+  const columns = columnWidths
+    ?.map((width, index) => {
+      const position = index + 1;
+      return `<col min="${position}" max="${position}" width="${width}" customWidth="1"/>`;
+    })
+    .join('');
   const data = rows
     .map((row, index) => {
       const rowNumber = index + 1;
@@ -58,7 +65,8 @@ function sheetXml(rows: XlsxSheet['rows']): string {
       return `<row r="${rowNumber}">${cells}</row>`;
     })
     .join('');
-  return `${xmlDeclaration}<worksheet xmlns="${spreadsheetNs}"><sheetData>${data}</sheetData></worksheet>`;
+  const sizing = columns ? `<cols>${columns}</cols>` : '';
+  return `${xmlDeclaration}<worksheet xmlns="${spreadsheetNs}">${sizing}<sheetData>${data}</sheetData></worksheet>`;
 }
 
 export function createIssueWeeklyXlsx(
@@ -105,29 +113,42 @@ export function createIssueWeeklyXlsx(
       'xl/_rels/workbook.xml.rels',
       `${xmlDeclaration}<Relationships xmlns="${packageRelations}">${workbookRelations}</Relationships>`,
     ],
-    ...worksheets.map(
-      ({ file, sheet }) => [file, sheetXml(sheet.rows)] as const,
-    ),
+    ...worksheets.map(({ file, sheet }) => [file, sheetXml(sheet)] as const),
   ]);
 }
 
-export function downloadIssueWeeklyXlsx(
+export interface IssueWeeklyDownload {
+  readonly url: string;
+  readonly filename: string;
+  retain(): void;
+  release(): void;
+}
+
+export function prepareIssueWeeklyDownload(
   filename: string,
   sheets: readonly XlsxSheet[],
-): void {
-  const file = new Blob([createIssueWeeklyXlsx(sheets)], { type: mimeType });
+): IssueWeeklyDownload {
+  const file = new File([createIssueWeeklyXlsx(sheets)], filename, {
+    type: mimeType,
+  });
   const url = URL.createObjectURL(file);
-  const link = document.createElement('a');
-  try {
-    link.href = url;
-    link.download = filename;
-    link.hidden = true;
-    document.body.append(link);
-    link.click();
-  } finally {
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  let used = false;
+  let released = false;
+  return {
+    url,
+    filename,
+    retain() {
+      used = true;
+    },
+    release() {
+      if (released) return;
+      released = true;
+      // Mobile browsers may not consume the URL until their preview/save
+      // handoff runs. Keep activated links alive after changing the selection.
+      if (used) window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      else URL.revokeObjectURL(url);
+    },
+  };
 }
 
 const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {

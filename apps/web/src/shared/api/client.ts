@@ -301,6 +301,10 @@ export async function uploadIssueAttachment(
   projectId: string,
   issueId: string,
   image: File,
+  options?: {
+    signal?: AbortSignal;
+    onProgress?: (loaded: number, total?: number) => void;
+  },
 ) {
   const body = new FormData();
   body.append('image', image);
@@ -309,7 +313,12 @@ export async function uploadIssueAttachment(
       issueAttachmentsPath(projectId, issueId),
       body,
       {
-        timeout: 30000,
+        timeout: 240000,
+        signal: options?.signal,
+        ...(options?.onProgress && {
+          onUploadProgress: (event) =>
+            options.onProgress?.(event.loaded, event.total),
+        }),
       },
     )
   ).data.data;
