@@ -1,43 +1,18 @@
-import type { IssueRegisterRow, IssueStatus, RiskLevel } from '@wztk/contracts';
+import type { IssueRegisterRow } from '@wztk/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { errorMessage, fetchIssueRegister } from '../shared/api/client';
 import { issueCategories } from './issue-labels';
 import { downloadIssueRegisterCsv } from './issue-register-export';
+import {
+  formatIssueDateTime as formatDateTime,
+  issueRisks as risks,
+  issueStatuses as statuses,
+  shanghaiDate,
+} from './issue-register-labels';
+import { IssueWeeklyPanel } from './IssueWeeklyPanel';
 import './issue-register-queue.css';
-
-const statuses: Record<IssueStatus, string> = {
-  OPEN: '待分析',
-  ANALYZING: '分析中',
-  RESOLVING: '处理中',
-  VERIFYING: '待验证',
-  CLOSED: '已关闭',
-};
-
-const risks: Record<RiskLevel, string> = {
-  NONE: '无',
-  LOW: '低',
-  MEDIUM: '中',
-  HIGH: '高',
-  CRITICAL: '严重',
-};
-
-const localTime = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Shanghai',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-
-const localDate = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Shanghai',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
 
 const pageSize = 25;
 const emptyValue = '—';
@@ -48,13 +23,12 @@ const quickFilters = [
   { value: 'today', label: '今日到期' },
   { value: 'overdue', label: '已逾期' },
   { value: 'verifying', label: '待验证' },
+  { value: 'open', label: '全部未关闭', drilldown: true },
+  { value: 'overdue-high-risk', label: '高风险逾期', drilldown: true },
 ] as const;
 
 type QuickFilter = (typeof quickFilters)[number]['value'];
-
-function formatDateTime(value?: string): string {
-  return value ? localTime.format(new Date(value)) : '';
-}
+type DateBasis = 'discovered' | 'closed';
 
 function matchesQuickFilter(
   row: IssueRegisterRow,
@@ -66,6 +40,8 @@ function matchesQuickFilter(
   if (row.status === 'CLOSED') return false;
 
   switch (filter) {
+    case 'open':
+      return true;
     case 'mine':
       return row.owner_id === userId;
     case 'unassigned':
@@ -74,9 +50,39 @@ function matchesQuickFilter(
       return row.due_on === today;
     case 'overdue':
       return row.due_on !== undefined && row.due_on < today;
+    case 'overdue-high-risk':
+      return (
+        row.due_on !== undefined &&
+        row.due_on < today &&
+        (row.risk_level === 'HIGH' || row.risk_level === 'CRITICAL')
+      );
     case 'verifying':
       return row.status === 'VERIFYING';
   }
+}
+
+function matchesDateRange(
+  row: IssueRegisterRow,
+  basis: DateBasis,
+  start: string,
+  end: string,
+): boolean {
+  if (!start && !end) return true;
+  const eventDates =
+    basis === 'discovered'
+      ? [row.discovered_at]
+      : [
+          ...(row.closed_events_at ?? []),
+          ...(row.closed_at ? [row.closed_at] : []),
+        ];
+  return eventDates.some((event) => {
+    const date = shanghaiDate(event);
+    return (!start || date >= start) && (!end || date <= end);
+  });
+}
+
+function ownerKey(row: IssueRegisterRow): string {
+  return row.owner_id ?? (row.owner_name ? `name:${row.owner_name}` : '');
 }
 
 function issuePath(row: IssueRegisterRow): string {
@@ -104,6 +110,9 @@ function exportRows(rows: readonly IssueRegisterRow[]) {
       '原因分析',
       '改善措施',
       '最近验证结果',
+      '告警码',
+      '设备',
+      '工位',
     ],
     ...rows.map((row) => [
       row.project_no,
@@ -123,6 +132,9 @@ function exportRows(rows: readonly IssueRegisterRow[]) {
       row.root_cause ?? '',
       row.solution ?? '',
       row.verification_result ?? '',
+      row.alarm_code ?? '',
+      row.equipment ?? '',
+      row.station ?? '',
     ]),
   ];
 }
@@ -130,15 +142,27 @@ function exportRows(rows: readonly IssueRegisterRow[]) {
 export function IssueRegister({ userId }: { userId: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const projectId = searchParams.get('project') ?? '';
+  const quickFilter =
+    quickFilters.find(({ value }) => value === searchParams.get('queue'))
+      ?.value ?? 'all';
+  const rawStatus = searchParams.get('status') ?? '';
+  const status =
+    rawStatus === 'UNCLOSED' || Object.hasOwn(statuses, rawStatus)
+      ? rawStatus
+      : '';
   const [rows, setRows] = useState<readonly IssueRegisterRow[]>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [keyword, setKeyword] = useState('');
-  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
-  const [status, setStatus] = useState('');
   const [risk, setRisk] = useState('');
   const [category, setCategory] = useState('');
+  const [owner, setOwner] = useState('');
+  const [equipment, setEquipment] = useState('');
+  const [station, setStation] = useState('');
+  const [dateBasis, setDateBasis] = useState<DateBasis>('discovered');
+  const [dateStart, setDateStart] = useState('');
+  const [dateEnd, setDateEnd] = useState('');
   const [page, setPage] = useState(1);
   const [exportProjects, setExportProjects] =
     useState<ReadonlySet<string> | null>(null);
@@ -169,7 +193,8 @@ export function IssueRegister({ userId }: { userId: string }) {
   }, [exportOpen]);
 
   const query = keyword.trim().toLocaleLowerCase();
-  const today = localDate.format(new Date());
+  const today = shanghaiDate(new Date());
+  const datesInvalid = !!dateStart && !!dateEnd && dateStart > dateEnd;
   const projects = new Map(
     (rows ?? []).map((row) => [
       row.project_id,
@@ -179,8 +204,21 @@ export function IssueRegister({ userId }: { userId: string }) {
   const projectOptions = [...projects.entries()].sort((left, right) =>
     left[1].localeCompare(right[1], 'zh-CN'),
   );
+  const owners = new Map<string, string>();
+  const equipmentOptions = new Set<string>();
+  const stationOptions = new Set<string>();
+  for (const row of rows ?? []) {
+    const key = ownerKey(row);
+    if (key && row.owner_name) owners.set(key, row.owner_name);
+    if (row.equipment) equipmentOptions.add(row.equipment);
+    if (row.station) stationOptions.add(row.station);
+  }
+  const sameOwnerNameCounts = new Map<string, number>();
+  for (const name of owners.values())
+    sameOwnerNameCounts.set(name, (sameOwnerNameCounts.get(name) ?? 0) + 1);
   const matchingRows = (rows ?? []).filter(
     (row) =>
+      !datesInvalid &&
       matchesQuickFilter(row, quickFilter, userId, today) &&
       (!status ||
         (status === 'UNCLOSED'
@@ -188,6 +226,11 @@ export function IssueRegister({ userId }: { userId: string }) {
           : row.status === status)) &&
       (!risk || row.risk_level === risk) &&
       (!category || row.category === category) &&
+      (!owner ||
+        (owner === 'UNASSIGNED' ? !ownerKey(row) : ownerKey(row) === owner)) &&
+      (!equipment || row.equipment === equipment) &&
+      (!station || row.station === station) &&
+      matchesDateRange(row, dateBasis, dateStart, dateEnd) &&
       (!query ||
         [
           row.issue_no,
@@ -196,6 +239,9 @@ export function IssueRegister({ userId }: { userId: string }) {
           row.project_no,
           row.project_name,
           row.owner_name,
+          row.equipment,
+          row.station,
+          row.alarm_code,
           row.root_cause,
           row.solution,
         ].some((value) => value?.toLocaleLowerCase().includes(query))),
@@ -225,6 +271,14 @@ export function IssueRegister({ userId }: { userId: string }) {
     currentPage * pageSize,
   );
 
+  function setUrlFilter(key: 'project' | 'queue' | 'status', value: string) {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+    setPage(1);
+  }
+
   function refresh() {
     setExportProjects(null);
     setError('');
@@ -243,26 +297,30 @@ export function IssueRegister({ userId }: { userId: string }) {
         <h1>问题台账</h1>
         <p>项目中登记的问题自动汇总，已关闭的记录也会保留。</p>
       </header>
+      <IssueWeeklyPanel today={today} projectId={projectId} />
       <section className="panel issue-register" aria-label="问题汇总与复盘">
         <div
           className="issue-queue-shortcuts"
           role="group"
           aria-label="问题快捷筛选"
         >
-          {quickFilters.map(({ value, label }) => (
-            <button
-              key={value}
-              type="button"
-              className={quickFilter === value ? '' : 'button-secondary'}
-              aria-pressed={quickFilter === value}
-              onClick={() => {
-                setQuickFilter(value);
-                setPage(1);
-              }}
-            >
-              {label}
-            </button>
-          ))}
+          {quickFilters
+            .filter(
+              (entry) => !('drilldown' in entry) || entry.value === quickFilter,
+            )
+            .map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                className={quickFilter === value ? '' : 'button-secondary'}
+                aria-pressed={quickFilter === value}
+                onClick={() => {
+                  setUrlFilter('queue', value === 'all' ? '' : value);
+                }}
+              >
+                {label}
+              </button>
+            ))}
         </div>
         <div className="issue-register-filters">
           <label>
@@ -274,20 +332,14 @@ export function IssueRegister({ userId }: { userId: string }) {
                 setKeyword(event.target.value);
                 setPage(1);
               }}
-              placeholder="编号、现象或负责人"
+              placeholder="编号、告警码、现象或负责人"
             />
           </label>
           <label>
             项目
             <select
               value={projectId}
-              onChange={(event) => {
-                setSearchParams(
-                  event.target.value ? { project: event.target.value } : {},
-                  { replace: true },
-                );
-                setPage(1);
-              }}
+              onChange={(event) => setUrlFilter('project', event.target.value)}
             >
               <option value="">全部项目</option>
               {projectId && !projects.has(projectId) && (
@@ -304,10 +356,7 @@ export function IssueRegister({ userId }: { userId: string }) {
             状态
             <select
               value={status}
-              onChange={(event) => {
-                setStatus(event.target.value);
-                setPage(1);
-              }}
+              onChange={(event) => setUrlFilter('status', event.target.value)}
             >
               <option value="">全部状态</option>
               <option value="UNCLOSED">未关闭</option>
@@ -353,6 +402,107 @@ export function IssueRegister({ userId }: { userId: string }) {
             </select>
           </label>
         </div>
+        <details className="issue-register-extra-filters">
+          <summary>按负责人、设备、工位或日期筛选</summary>
+          <div className="issue-register-filters">
+            <label>
+              负责人
+              <select
+                value={owner}
+                onChange={(event) => {
+                  setOwner(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">全部负责人</option>
+                <option value="UNASSIGNED">未分派</option>
+                {[...owners]
+                  .sort((left, right) =>
+                    left[1].localeCompare(right[1], 'zh-CN'),
+                  )
+                  .map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {(sameOwnerNameCounts.get(name) ?? 0) > 1
+                        ? `${name}（${id.slice(-6)}）`
+                        : name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              设备
+              <select
+                value={equipment}
+                onChange={(event) => {
+                  setEquipment(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">全部设备</option>
+                {[...equipmentOptions].sort().map((label) => (
+                  <option key={label}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              工位
+              <select
+                value={station}
+                onChange={(event) => {
+                  setStation(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">全部工位</option>
+                {[...stationOptions].sort().map((label) => (
+                  <option key={label}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              时间口径
+              <select
+                value={dateBasis}
+                onChange={(event) => {
+                  setDateBasis(event.target.value as DateBasis);
+                  setPage(1);
+                }}
+              >
+                <option value="discovered">发现时间</option>
+                <option value="closed">曾关闭时间</option>
+              </select>
+            </label>
+            <label>
+              筛选开始日期
+              <input
+                type="date"
+                value={dateStart}
+                max={dateEnd || undefined}
+                onChange={(event) => {
+                  setDateStart(event.target.value);
+                  setPage(1);
+                }}
+              />
+            </label>
+            <label>
+              筛选结束日期
+              <input
+                type="date"
+                value={dateEnd}
+                min={dateStart || undefined}
+                onChange={(event) => {
+                  setDateEnd(event.target.value);
+                  setPage(1);
+                }}
+              />
+            </label>
+          </div>
+        </details>
+        {datesInvalid && (
+          <p role="alert" className="form-error">
+            结束日期不能早于开始日期。
+          </p>
+        )}
         <div className="issue-register-toolbar">
           <p role="status">
             {loading
@@ -395,7 +545,7 @@ export function IssueRegister({ userId }: { userId: string }) {
               选择导出项目
             </h2>
             <p>
-              导出保留当前快捷筛选、搜索、状态、风险和类别条件，项目范围以勾选为准。
+              导出保留当前快捷筛选、搜索、状态、风险、类别、负责人、设备、工位与日期条件，项目范围以勾选为准。
             </p>
             {exportOptions.length > 0 ? (
               <>
@@ -465,7 +615,7 @@ export function IssueRegister({ userId }: { userId: string }) {
                 disabled={loading || selectedRows.length === 0}
                 onClick={() => {
                   downloadIssueRegisterCsv(
-                    `问题台账-${localDate.format(new Date())}.csv`,
+                    `问题台账-${shanghaiDate(new Date())}.csv`,
                     exportRows(selectedRows),
                   );
                   closeExport();
@@ -481,7 +631,7 @@ export function IssueRegister({ userId }: { userId: string }) {
             {error}
           </p>
         )}
-        {!loading && !error && filtered.length === 0 && (
+        {!loading && !error && !datesInvalid && filtered.length === 0 && (
           <p className="empty-state">
             {rows?.length ? '没有符合条件的问题' : '暂无可查看的问题记录'}
           </p>
@@ -574,6 +724,24 @@ function RegisterRow({ row }: { row: IssueRegisterRow }) {
             <dd>{row.description}</dd>
             <dt>记录人</dt>
             <dd>{row.reporter_name ?? emptyValue}</dd>
+            {row.equipment && (
+              <>
+                <dt>设备</dt>
+                <dd>{row.equipment}</dd>
+              </>
+            )}
+            {row.station && (
+              <>
+                <dt>工位</dt>
+                <dd>{row.station}</dd>
+              </>
+            )}
+            {row.alarm_code && (
+              <>
+                <dt>告警码</dt>
+                <dd>{row.alarm_code}</dd>
+              </>
+            )}
             <dt>原因分析</dt>
             <dd>{row.root_cause || emptyValue}</dd>
             <dt>改善措施</dt>
@@ -636,6 +804,14 @@ function RegisterCard({
         </span>
       </div>
       <p className="issue-queue-card-project">{row.project_name}</p>
+      {(row.equipment || row.station) && (
+        <p className="issue-queue-card-project">
+          {[row.equipment, row.station].filter(Boolean).join(' · ')}
+        </p>
+      )}
+      {row.alarm_code && (
+        <p className="issue-queue-card-project">告警码 {row.alarm_code}</p>
+      )}
       <dl className="issue-queue-card-meta">
         <div>
           <dt>负责人</dt>

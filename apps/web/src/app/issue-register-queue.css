@@ -13,6 +13,56 @@
   display: none;
 }
 
+.issue-register-extra-filters summary,
+.issue-weekly-panel summary {
+  width: fit-content;
+  min-height: 44px;
+  cursor: pointer;
+  padding-block: 0.55rem;
+  color: #164578;
+}
+
+.issue-register-extra-filters .issue-register-filters {
+  margin-bottom: 0.7rem;
+}
+
+.issue-weekly-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.65rem;
+}
+
+.issue-weekly-controls label,
+.issue-weekly-status {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.issue-weekly-status {
+  width: fit-content;
+  margin-bottom: 0.75rem;
+}
+
+.issue-weekly-preview {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 0.75rem;
+}
+
+.issue-weekly-preview table {
+  width: 100%;
+  min-width: 28rem;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.issue-weekly-preview th,
+.issue-weekly-preview td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+}
+
 @media (max-width: 700px) {
   .issue-register .issue-register-scroll {
     display: none;

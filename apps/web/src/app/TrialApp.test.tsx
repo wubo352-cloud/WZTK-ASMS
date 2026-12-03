@@ -1,5 +1,6 @@
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -144,7 +145,7 @@ describe('TrialApp', () => {
     expect(
       await screen.findByRole('heading', { name: '经营看板' }),
     ).toBeVisible();
-    expect(api.fetchDashboard).toHaveBeenCalledOnce();
+    await waitFor(() => expect(api.fetchDashboard).toHaveBeenCalledOnce());
     expect(screen.getByRole('link', { name: '首页' })).toHaveAttribute(
       'href',
       '/dashboard',
@@ -183,7 +184,7 @@ describe('TrialApp', () => {
     expect(
       await screen.findByRole('heading', { name: '经营看板' }),
     ).toBeVisible();
-    expect(api.fetchDashboard).toHaveBeenCalledOnce();
+    await waitFor(() => expect(api.fetchDashboard).toHaveBeenCalledOnce());
   });
 
   it('shows a dashboard request failure to the signed-in user', async () => {
@@ -210,7 +211,7 @@ describe('TrialApp', () => {
     });
     const user = userEvent.setup();
     showProject();
-    await user.click(await screen.findByText('项目设置、阶段和成员'));
+    await user.click(await screen.findByText('项目设置和成员'));
     await user.type(
       screen.getByRole('searchbox', { name: '成员姓名' }),
       '  演练成员甲  ',
@@ -234,7 +235,7 @@ describe('TrialApp', () => {
     ]);
     const user = userEvent.setup();
     showProject();
-    await user.click(await screen.findByText('项目设置、阶段和成员'));
+    await user.click(await screen.findByText('项目设置和成员'));
     await user.type(
       screen.getByRole('searchbox', { name: '成员姓名' }),
       '演练人员乙',
@@ -286,9 +287,20 @@ describe('TrialApp', () => {
       screen.getByRole('textbox', { name: '问题描述' }),
       '仅供试用',
     );
+    await user.type(screen.getByLabelText('报警码'), 'SIM-E042');
+    fireEvent.change(screen.getByLabelText('实际发生时间（北京时间，选填）'), {
+      target: { value: '2026-09-01T08:30' },
+    });
     await user.click(screen.getByRole('button', { name: '提交问题' }));
 
     await waitFor(() => expect(api.createIssue).toHaveBeenCalledOnce());
+    expect(api.createIssue).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({
+        alarm_code: 'SIM-E042',
+        discovered_at: '2026-09-01T00:30:00.000Z',
+      }),
+    );
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: '提交问题' })).toBeNull(),
     );

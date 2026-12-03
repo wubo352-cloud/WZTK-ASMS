@@ -1,4 +1,6 @@
 import type {
+  AcceptanceArchiveFilters,
+  AcceptanceArchiveResponse,
   AccessTokenPayload,
   AddProjectStageRequest,
   CreateDailyReportRequest,
@@ -11,11 +13,18 @@ import type {
   DailyReportResponse,
   DashboardResponse,
   IssueAssignmentRequest,
+  IssueAttachmentListResponse,
+  IssueAttachmentResponse,
   IssueHistoryResponse,
+  IssueLessonFilters,
+  IssueLessonsResponse,
   IssueListResponse,
   IssueRegisterResponse,
+  IssueReminderReadResponse,
+  IssueRemindersResponse,
   IssueResponse,
   IssueTransitionRequest,
+  IssueWeeklyReportResponse,
   LoginResponse,
   ProjectCreateOptionsResponse,
   ProjectCustomerResponse,
@@ -23,9 +32,11 @@ import type {
   ProjectListResponse,
   ProjectMemberOptionsResponse,
   ProjectMemberResponse,
+  ProjectStageListResponse,
   ProjectStageResponse,
   RefreshResponse,
   UpdateProjectStatusRequest,
+  UpdateProjectStageRequest,
   UserSummary,
 } from '@wztk/contracts';
 import axios from 'axios';
@@ -271,6 +282,57 @@ export async function fetchIssueHistory(projectId: string, issueId: string) {
   ).data.data;
 }
 
+export async function fetchIssueAttachments(
+  projectId: string,
+  issueId: string,
+  signal?: AbortSignal,
+) {
+  return (
+    await api.get<IssueAttachmentListResponse>(
+      issueAttachmentsPath(projectId, issueId),
+      {
+        signal,
+      },
+    )
+  ).data.data;
+}
+
+export async function uploadIssueAttachment(
+  projectId: string,
+  issueId: string,
+  image: File,
+) {
+  const body = new FormData();
+  body.append('image', image);
+  return (
+    await api.post<IssueAttachmentResponse>(
+      issueAttachmentsPath(projectId, issueId),
+      body,
+      {
+        timeout: 30000,
+      },
+    )
+  ).data.data;
+}
+
+export async function fetchIssueAttachmentImage(
+  projectId: string,
+  issueId: string,
+  attachmentId: string,
+  signal?: AbortSignal,
+) {
+  return (
+    await api.get<Blob>(
+      `${issueAttachmentsPath(projectId, issueId)}/${encodeURIComponent(attachmentId)}/content`,
+      { responseType: 'blob', signal, timeout: 30000 },
+    )
+  ).data;
+}
+
+function issueAttachmentsPath(projectId: string, issueId: string) {
+  return `/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(issueId)}/attachments`;
+}
+
 export async function transitionIssue(
   projectId: string,
   issueId: string,
@@ -286,6 +348,80 @@ export async function transitionIssue(
 
 export async function fetchDashboard(signal?: AbortSignal) {
   return (await api.get<DashboardResponse>('/dashboard', { signal })).data.data;
+}
+
+export async function fetchIssueWeeklyReport(
+  start: string,
+  end: string,
+  signal?: AbortSignal,
+) {
+  return (
+    await api.get<IssueWeeklyReportResponse>('/issues/weekly', {
+      params: { start, end },
+      signal,
+    })
+  ).data.data;
+}
+
+export async function updateProjectStage(
+  projectId: string,
+  stageId: string,
+  body: UpdateProjectStageRequest,
+) {
+  return (
+    await api.patch<ProjectStageResponse>(
+      `/projects/${encodeURIComponent(projectId)}/stages/${encodeURIComponent(stageId)}`,
+      body,
+    )
+  ).data.data;
+}
+
+export async function addCommissioningStages(projectId: string) {
+  return (
+    await api.post<ProjectStageListResponse>(
+      `/projects/${encodeURIComponent(projectId)}/stages/templates/commissioning`,
+    )
+  ).data.data;
+}
+
+export async function fetchIssueReminders(signal?: AbortSignal) {
+  return (
+    await api.get<IssueRemindersResponse>('/field-followup/reminders', {
+      signal,
+    })
+  ).data.data;
+}
+
+export async function markIssueReminderRead(id: string) {
+  return (
+    await api.patch<IssueReminderReadResponse>(
+      `/field-followup/reminders/${encodeURIComponent(id)}/read`,
+    )
+  ).data.data;
+}
+
+export async function fetchIssueLessons(
+  filters: IssueLessonFilters,
+  signal?: AbortSignal,
+) {
+  return (
+    await api.get<IssueLessonsResponse>('/field-followup/lessons', {
+      params: filters,
+      signal,
+    })
+  ).data;
+}
+
+export async function fetchAcceptanceArchive(
+  filters: AcceptanceArchiveFilters,
+  signal?: AbortSignal,
+) {
+  return (
+    await api.get<AcceptanceArchiveResponse>('/field-followup/acceptance', {
+      params: filters,
+      signal,
+    })
+  ).data;
 }
 
 export function errorMessage(error: unknown): string {

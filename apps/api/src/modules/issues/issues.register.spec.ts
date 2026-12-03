@@ -16,7 +16,15 @@ describe('Read-only issue register', () => {
     status: 'ACTIVE',
   };
   const findMany = jest.fn();
-  const database = { issue: { findMany } } as unknown as DatabaseService;
+  const findProjects = jest.fn();
+  const transaction = jest.fn((queries: Promise<unknown>[]) =>
+    Promise.all(queries),
+  );
+  const database = {
+    issue: { findMany },
+    project: { findMany: findProjects },
+    $transaction: transaction,
+  } as unknown as DatabaseService;
   const findProjectScope = jest.fn();
   const scope = new ProjectDataScopeService({ findProjectScope });
   const issues = new IssuesService(
@@ -58,6 +66,39 @@ describe('Read-only issue register', () => {
     });
   });
 
+  it('applies one live read scope and historic cutoff to the weekly snapshot', async () => {
+    findMany.mockResolvedValue([]);
+    findProjects.mockResolvedValue([
+      { id: 'project', project_no: 'TEST-01', name: '测试项目' },
+    ]);
+
+    const report = await issues.weekly(engineer, '2024-05-13', '2024-05-19');
+    expect(report).toMatchObject({
+      projects: [{ id: 'project', project_no: 'TEST-01', name: '测试项目' }],
+      totals: { opening: 0, created: 0, closed: 0, reopened: 0, closing: 0 },
+      rows: [],
+    });
+    const where = findProjects.mock.lastCall?.[0].where;
+    expect(where).toMatchObject({
+      deleted_at: null,
+      members: { some: { user_id: engineer.id, deleted_at: null } },
+    });
+    const cutoff = new Date('2024-05-19T16:00:00.000Z');
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { deleted_at: null, project: where, created_at: { lt: cutoff } },
+        select: expect.objectContaining({
+          logs: expect.objectContaining({
+            where: expect.objectContaining({ created_at: { lt: cutoff } }),
+          }),
+        }),
+      }),
+    );
+    expect(transaction).toHaveBeenCalledWith(expect.any(Array), {
+      isolationLevel: 'RepeatableRead',
+    });
+  });
+
   it('retains historical closed rows and omits absent values from rows', async () => {
     const project = { project_no: 'TEST-P01', name: '测试项目' };
     const common = {
@@ -79,6 +120,7 @@ describe('Read-only issue register', () => {
         created_at: new Date('2026-12-01T02:15:27.000Z'),
         updated_at: new Date('2026-12-01T02:15:28.000Z'),
         owner: null,
+        logs: [],
         due_on: null,
         closed_at: null,
         root_cause: null,
@@ -95,6 +137,10 @@ describe('Read-only issue register', () => {
         created_at: new Date('2024-03-21T02:11:00.000Z'),
         updated_at: new Date('2024-03-22T05:39:00.000Z'),
         owner: { display_name: '测试责任人' },
+        equipment: '测试设备',
+        station: '测试工位',
+        alarm_code: 'TEST-ALARM',
+        logs: [{ created_at: new Date('2024-03-22T05:39:00.000Z') }],
         due_on: new Date('2024-03-23T00:00:00.000Z'),
         closed_at: new Date('2024-03-22T05:39:00.000Z'),
         root_cause: '测试原因',
@@ -133,8 +179,12 @@ describe('Read-only issue register', () => {
         created_at: '2024-03-21T02:11:00.000Z',
         updated_at: '2024-03-22T05:39:00.000Z',
         owner_name: '测试责任人',
+        equipment: '测试设备',
+        station: '测试工位',
+        alarm_code: 'TEST-ALARM',
         due_on: '2024-03-23',
         closed_at: '2024-03-22T05:39:00.000Z',
+        closed_events_at: ['2024-03-22T05:39:00.000Z'],
         root_cause: '测试原因',
         solution: '测试措施',
         verification_result: '测试通过',

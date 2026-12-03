@@ -274,6 +274,7 @@ textarea {
 }
 .main-nav {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 0.35rem;
   padding: 0.55rem 1rem;
@@ -286,6 +287,7 @@ textarea {
   border-radius: 0.55rem;
   text-decoration: none;
   font-weight: 750;
+  white-space: nowrap;
 }
 .main-nav a:hover,
 .main-nav a[aria-current='page'] {
@@ -843,6 +845,14 @@ textarea {
     position: sticky;
     z-index: 9;
     top: 6.9rem;
+    padding-inline: 0.35rem;
+  }
+  .main-nav a {
+    padding-inline: 0.45rem;
+    font-size: 0.875rem;
+  }
+  .workflow-target {
+    scroll-margin-top: 165px;
   }
   .workspace-main {
     padding: 1.4rem 1rem 2rem;

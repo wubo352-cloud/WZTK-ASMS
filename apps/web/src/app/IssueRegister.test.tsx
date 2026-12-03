@@ -1,6 +1,12 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { IssueRegisterRow } from '@wztk/contracts';
+import type { IssueRegisterRow, IssueWeeklyReport } from '@wztk/contracts';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,16 +14,22 @@ import { IssueRegister } from './IssueRegister';
 
 const fixtures = vi.hoisted(() => ({
   fetch: vi.fn(),
+  fetchWeek: vi.fn(),
+  downloadWorkbook: vi.fn(),
   download:
     vi.fn<(filename: string, rows: readonly (readonly string[])[]) => void>(),
 }));
 
 vi.mock('../shared/api/client', () => ({
   fetchIssueRegister: fixtures.fetch,
+  fetchIssueWeeklyReport: fixtures.fetchWeek,
   errorMessage: () => '暂时无法读取问题',
 }));
 vi.mock('./issue-register-export', () => ({
   downloadIssueRegisterCsv: fixtures.download,
+}));
+vi.mock('./issue-weekly-xlsx', () => ({
+  downloadIssueWeeklyXlsx: fixtures.downloadWorkbook,
 }));
 
 const resolved: IssueRegisterRow = {
@@ -95,6 +107,8 @@ describe('IssueRegister', () => {
   beforeEach(() => {
     fixtures.fetch.mockReset().mockResolvedValue([resolved, pending]);
     fixtures.download.mockReset();
+    fixtures.fetchWeek.mockReset();
+    fixtures.downloadWorkbook.mockReset();
   });
   afterEach(() => {
     cleanup();
@@ -186,6 +200,140 @@ describe('IssueRegister', () => {
     await user.click(picker.getByRole('checkbox', { name: /LOCAL-002/ }));
     await user.click(picker.getByRole('button', { name: '确认导出' }));
     expect(downloadedRows().map((row) => row[2])).toEqual(['ISS-TODAY']);
+  });
+
+  it('uses closing events, not current status, for the closure-date filter and CSV', async () => {
+    const user = userEvent.setup();
+    fixtures.fetch.mockResolvedValue([
+      resolved,
+      {
+        ...pending,
+        closed_events_at: ['2026-12-02T16:01:00Z'],
+        equipment: '示例压机',
+        station: '装配工位',
+      },
+    ]);
+    showRegister('/issues?project=project-2&queue=open');
+    await screen.findByRole('table');
+    await user.click(screen.getByText('按负责人、设备、工位或日期筛选'));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: '设备' }),
+      '示例压机',
+    );
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: '工位' }),
+      '装配工位',
+    );
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: '负责人' }),
+      'another-account',
+    );
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: '时间口径' }),
+      'closed',
+    );
+    fireEvent.change(screen.getByLabelText('筛选开始日期'), {
+      target: { value: '2026-12-03' },
+    });
+    fireEvent.change(screen.getByLabelText('筛选结束日期'), {
+      target: { value: '2026-12-03' },
+    });
+
+    expect(
+      within(screen.getByRole('table')).getByText('ISS-002'),
+    ).toBeVisible();
+    const picker = await openExportPicker(user);
+    expect(picker.queryByRole('checkbox', { name: /LOCAL-001/ })).toBeNull();
+    expect(picker.getByRole('checkbox', { name: /LOCAL-002/ })).toBeChecked();
+    await user.click(picker.getByRole('button', { name: '确认导出' }));
+    expect(downloadedRows().map((row) => [row[2], ...row.slice(-2)])).toEqual([
+      ['ISS-002', '示例压机', '装配工位'],
+    ]);
+  });
+
+  it('previews historical end-state and exports only selected projects to XLSX', async () => {
+    vi.setSystemTime(new Date('2026-12-02T16:30:00Z'));
+    const week: IssueWeeklyReport = {
+      start: '2026-11-27',
+      end: '2026-12-03',
+      timezone: 'Asia/Shanghai',
+      projects: [
+        {
+          id: resolved.project_id,
+          project_no: resolved.project_no,
+          name: resolved.project_name,
+        },
+        {
+          id: pending.project_id,
+          project_no: pending.project_no,
+          name: pending.project_name,
+        },
+      ],
+      rows: [
+        {
+          ...resolved,
+          initial_status: 'OPEN',
+          opening_status: 'VERIFYING',
+          closing_status: 'VERIFYING',
+          reported_in_period: false,
+          closed_count: 0,
+          reopened_count: 0,
+          closed_in_period_at: [],
+          reopened_in_period_at: [],
+          legacy_history: false,
+        },
+        {
+          ...pending,
+          initial_status: 'OPEN',
+          closing_status: 'OPEN',
+          reported_in_period: true,
+          closed_count: 1,
+          reopened_count: 1,
+          closed_in_period_at: ['2026-12-03T04:00:00Z'],
+          reopened_in_period_at: ['2026-12-03T05:00:00Z'],
+          legacy_history: false,
+        },
+      ],
+      totals: { opening: 1, created: 1, closed: 1, reopened: 1, closing: 2 },
+    };
+    fixtures.fetchWeek.mockResolvedValue(week);
+    const user = userEvent.setup();
+    showRegister('/issues?project=project-2');
+    await user.click(screen.getByText('问题周报与 Excel 导出'));
+    await user.click(screen.getByRole('button', { name: '生成周报预览' }));
+    const choice = within(
+      await screen.findByRole('group', { name: '周报项目' }),
+    );
+    expect(
+      choice.getByRole('checkbox', { name: /LOCAL-001/ }),
+    ).not.toBeChecked();
+    expect(choice.getByRole('checkbox', { name: /LOCAL-002/ })).toBeChecked();
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: '期末状态' }),
+      'OPEN',
+    );
+    await user.click(screen.getByRole('button', { name: '下载周报 XLSX' }));
+    expect(fixtures.fetchWeek).toHaveBeenCalledWith(
+      week.start,
+      week.end,
+      expect.any(AbortSignal),
+    );
+    expect(fixtures.downloadWorkbook).toHaveBeenCalledWith(
+      '问题周报-2026-11-27-2026-12-03.xlsx',
+      expect.arrayContaining([
+        {
+          name: '问题明细',
+          rows: [
+            expect.any(Array),
+            expect.arrayContaining([
+              'ISS-002',
+              '2026-12-03 12:00',
+              '2026-12-03 13:00',
+            ]),
+          ],
+        },
+      ]),
+    );
   });
 
   it('requires the user to pick a project and exports only that project', async () => {

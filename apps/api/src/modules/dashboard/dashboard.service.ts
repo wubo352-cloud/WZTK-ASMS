@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import type {
+  DashboardAtRiskStage,
   DashboardSummary,
   IssueStatus,
   ProjectStatus,
@@ -86,12 +88,62 @@ export class DashboardService {
         project: projectFilter,
       },
     });
+    const overdueHighRiskIssuesQuery = this.database.issue.count({
+      where: {
+        deleted_at: null,
+        project: projectFilter,
+        status: { not: 'CLOSED' },
+        risk_level: { in: ['HIGH', 'CRITICAL'] },
+        due_on: { lt: today },
+      },
+    });
+    const atRiskStageFilter = {
+      deleted_at: null,
+      project: {
+        AND: [projectFilter, { status: { notIn: ['COMPLETED', 'ARCHIVED'] } }],
+      },
+      status: { notIn: ['DONE', 'CANCELLED'] },
+      OR: [
+        { status: 'BLOCKED' },
+        { planned_end_on: { lt: today } },
+        {
+          expected_end_on: {
+            gt: this.database.projectStage.fields.planned_end_on,
+          },
+        },
+      ],
+    } satisfies Prisma.ProjectStageWhereInput;
+    const atRiskStageTotalQuery = this.database.projectStage.count({
+      where: atRiskStageFilter,
+    });
+    const atRiskStagesQuery = this.database.projectStage.findMany({
+      where: atRiskStageFilter,
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        blocker: true,
+        planned_end_on: true,
+        expected_end_on: true,
+        owner: { select: { display_name: true } },
+        project: { select: { id: true, project_no: true, name: true } },
+      },
+      orderBy: [
+        { planned_end_on: 'asc' },
+        { project_id: 'asc' },
+        { sequence: 'asc' },
+      ],
+    });
+
     const [
       projectGroups,
       riskProjects,
       issueGroups,
       reportGroups,
       overdueTaskTotal,
+      overdueHighRiskIssueTotal,
+      atRiskStageTotal,
+      atRiskStages,
     ] = await this.database.$transaction(
       [
         projectCountsQuery,
@@ -99,6 +151,9 @@ export class DashboardService {
         issueCountsQuery,
         reportCountsQuery,
         overdueTasksQuery,
+        overdueHighRiskIssuesQuery,
+        atRiskStageTotalQuery,
+        atRiskStagesQuery,
       ],
       { isolationLevel: 'RepeatableRead' },
     );
@@ -153,6 +208,34 @@ export class DashboardService {
       issue_status_counts: issueCounts,
       report_activity: reportActivity,
       risk_projects: riskProjects.map(toSummary),
+      workflow_attention: {
+        overdue_high_risk_issue_total: overdueHighRiskIssueTotal,
+        awaiting_verification_total: issueCounts.VERIFYING,
+        at_risk_stage_total: atRiskStageTotal,
+        at_risk_stages: atRiskStages.map((stage): DashboardAtRiskStage => ({
+          id: stage.id,
+          name: stage.name,
+          project_id: stage.project.id,
+          project_no: stage.project.project_no,
+          project_name: stage.project.name,
+          ...(stage.planned_end_on
+            ? { planned_end_on: dateOnly(stage.planned_end_on) }
+            : {}),
+          ...(stage.expected_end_on
+            ? { expected_end_on: dateOnly(stage.expected_end_on) }
+            : {}),
+          ...(stage.owner
+            ? { owner_display_name: stage.owner.display_name }
+            : {}),
+          ...(stage.blocker ? { blocker: stage.blocker } : {}),
+          reason:
+            stage.status === 'BLOCKED'
+              ? 'BLOCKED'
+              : stage.planned_end_on && stage.planned_end_on < today
+                ? 'OVERDUE'
+                : 'FORECAST_SLIP',
+        })),
+      },
     };
   }
 }

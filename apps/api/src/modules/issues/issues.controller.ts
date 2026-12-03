@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -14,6 +15,7 @@ import type {
   IssueHistoryResponse,
   IssueListResponse,
   IssueRegisterResponse,
+  IssueWeeklyReportResponse,
   IssueResponse,
   IssueTransitionRequest,
 } from '@wztk/contracts';
@@ -37,6 +39,19 @@ export class IssueRegisterController {
   ): Promise<IssueRegisterResponse> {
     return {
       data: await this.issues.register(request.user!),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Get('weekly')
+  @RequirePermission(PermissionCodes.ISSUE_READ)
+  async weekly(
+    @Query('start') start: string,
+    @Query('end') end: string,
+    @Req() request: RequestWithContext,
+  ): Promise<IssueWeeklyReportResponse> {
+    return {
+      data: await this.issues.weekly(request.user!, start, end),
       meta: { request_id: request.requestId ?? 'missing-request-id' },
     };
   }

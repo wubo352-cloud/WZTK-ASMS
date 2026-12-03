@@ -146,6 +146,13 @@ export interface ProjectStageSummary {
   readonly name: string;
   readonly status: TaskStatus;
   readonly planned_end_on?: ISODate;
+  readonly expected_end_on?: ISODate;
+  readonly completed_at?: ISODateTime;
+  readonly owner?: Pick<UserSummary, 'id' | 'display_name'>;
+  readonly blocker?: string;
+  readonly next_action?: string;
+  readonly acceptance_evidence?: string;
+  readonly version?: number;
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -208,6 +215,21 @@ export interface AddProjectStageRequest {
   readonly name: string;
   readonly planned_end_on?: ISODate;
 }
+
+export interface UpdateProjectStageRequest {
+  readonly version: number;
+  readonly status: TaskStatus;
+  readonly planned_end_on?: ISODate | null;
+  readonly expected_end_on?: ISODate | null;
+  readonly owner_id?: string | null;
+  readonly blocker?: string | null;
+  readonly next_action?: string | null;
+  readonly acceptance_evidence?: string | null;
+}
+
+export type ProjectStageListResponse = ApiSuccess<
+  readonly ProjectStageSummary[]
+>;
 
 export type ProjectStageResponse = ApiSuccess<ProjectStageSummary>;
 
@@ -279,6 +301,10 @@ export interface IssueSummary {
   readonly owner_id?: string;
   readonly title: string;
   readonly description: string;
+  readonly equipment?: string;
+  readonly station?: string;
+  readonly alarm_code?: string;
+  readonly discovered_at?: ISODateTime;
   readonly status: IssueStatus;
   readonly category: IssueCategory;
   readonly risk_level: RiskLevel;
@@ -297,6 +323,10 @@ export interface CreateIssueRequest {
   readonly owner_id?: string;
   readonly title: string;
   readonly description: string;
+  readonly equipment?: string;
+  readonly station?: string;
+  readonly alarm_code?: string;
+  readonly discovered_at?: ISODateTime;
   readonly category: IssueCategory;
   readonly risk_level?: RiskLevel;
   readonly due_on?: ISODate;
@@ -343,6 +373,21 @@ export type IssueResponse = ApiSuccess<IssueSummary>;
 
 export type IssueHistoryResponse = ApiSuccess<readonly IssueHistoryEvent[]>;
 
+export interface IssueAttachmentSummary {
+  readonly id: string;
+  readonly filename: string;
+  readonly mime_type: string;
+  readonly file_size_bytes: number;
+  readonly uploader_name: string;
+  readonly created_at: ISODateTime;
+}
+
+export type IssueAttachmentListResponse = ApiSuccess<
+  readonly IssueAttachmentSummary[]
+>;
+
+export type IssueAttachmentResponse = ApiSuccess<IssueAttachmentSummary>;
+
 export interface IssueRegisterRow {
   readonly id: string;
   readonly project_id: string;
@@ -351,6 +396,9 @@ export interface IssueRegisterRow {
   readonly issue_no: string;
   readonly title: string;
   readonly description: string;
+  readonly equipment?: string;
+  readonly station?: string;
+  readonly alarm_code?: string;
   readonly category: IssueCategory;
   readonly risk_level: RiskLevel;
   readonly status: IssueStatus;
@@ -362,12 +410,147 @@ export interface IssueRegisterRow {
   readonly updated_at: ISODateTime;
   readonly due_on?: ISODate;
   readonly closed_at?: ISODateTime;
+  readonly closed_events_at?: readonly ISODateTime[];
   readonly root_cause?: string;
   readonly solution?: string;
   readonly verification_result?: string;
 }
 
 export type IssueRegisterResponse = ApiSuccess<readonly IssueRegisterRow[]>;
+
+export interface IssueWeeklyRow extends IssueRegisterRow {
+  readonly initial_status: IssueStatus;
+  readonly opening_status?: IssueStatus;
+  readonly closing_status: IssueStatus;
+  readonly reported_in_period: boolean;
+  readonly closed_count: number;
+  readonly reopened_count: number;
+  readonly closed_in_period_at: readonly ISODateTime[];
+  readonly reopened_in_period_at: readonly ISODateTime[];
+  readonly legacy_history: boolean;
+}
+
+export interface IssueWeeklyCounts {
+  readonly opening: number;
+  readonly created: number;
+  readonly closed: number;
+  readonly reopened: number;
+  readonly closing: number;
+}
+
+export interface IssueWeeklyReport {
+  readonly start: ISODate;
+  readonly end: ISODate;
+  readonly timezone: 'Asia/Shanghai';
+  readonly projects: readonly {
+    id: string;
+    project_no: string;
+    name: string;
+  }[];
+  readonly rows: readonly IssueWeeklyRow[];
+  readonly totals: IssueWeeklyCounts;
+}
+
+export type IssueWeeklyReportResponse = ApiSuccess<IssueWeeklyReport>;
+
+export type IssueReminderKind =
+  | 'ASSIGNED'
+  | 'DUE_SOON'
+  | 'OVERDUE'
+  | 'VERIFY_FAILED'
+  | 'WAITING_VERIFICATION'
+  | 'UNASSIGNED';
+
+export interface IssueReminder {
+  readonly id: string;
+  readonly kind: IssueReminderKind;
+  readonly issue_id: string;
+  readonly issue_no: string;
+  readonly title: string;
+  readonly project_id: string;
+  readonly project_no: string;
+  readonly project_name: string;
+  readonly risk_level: RiskLevel;
+  readonly status: IssueStatus;
+  readonly owner_name?: string;
+  readonly due_on?: ISODate;
+  readonly read_at?: ISODateTime;
+}
+
+export interface IssueReminderReadReceipt {
+  readonly id: string;
+  readonly read_at: ISODateTime;
+}
+
+export type IssueRemindersResponse = ApiSuccess<readonly IssueReminder[]>;
+export type IssueReminderReadResponse = ApiSuccess<IssueReminderReadReceipt>;
+
+export interface IssueLessonFilters {
+  readonly keyword?: string;
+  readonly category?: IssueCategory;
+  readonly page?: number;
+}
+
+export interface IssueLesson {
+  readonly issue_id: string;
+  readonly issue_no: string;
+  readonly title: string;
+  readonly description: string;
+  readonly category: IssueCategory;
+  readonly equipment?: string;
+  readonly station?: string;
+  readonly alarm_code?: string;
+  readonly project_id: string;
+  readonly project_no: string;
+  readonly project_name: string;
+  readonly closed_at?: ISODateTime;
+  readonly root_cause?: string;
+  readonly solution?: string;
+  readonly verification_result: string;
+}
+
+export type IssueLessonsResponse = ApiSuccess<readonly IssueLesson[], PageMeta>;
+
+export interface AcceptanceArchiveFilters {
+  readonly keyword?: string;
+  readonly page?: number;
+}
+
+export interface MilestoneAcceptance {
+  readonly stage_id: string;
+  readonly stage_name: string;
+  readonly project_id: string;
+  readonly project_no: string;
+  readonly project_name: string;
+  readonly completed_at?: ISODateTime;
+  readonly owner_name?: string;
+  readonly acceptance_evidence: string;
+}
+
+export type AcceptanceArchiveResponse = ApiSuccess<
+  readonly MilestoneAcceptance[],
+  PageMeta
+>;
+
+export interface DashboardAtRiskStage {
+  readonly id: string;
+  readonly name: string;
+  readonly project_id: string;
+  readonly project_no: string;
+  readonly project_name: string;
+  readonly planned_end_on?: ISODate;
+  readonly expected_end_on?: ISODate;
+  readonly owner_display_name?: string;
+  readonly blocker?: string;
+  readonly reason: 'BLOCKED' | 'OVERDUE' | 'FORECAST_SLIP';
+}
+
+export interface DashboardWorkflowAttention {
+  readonly overdue_high_risk_issue_total: number;
+  readonly awaiting_verification_total: number;
+  readonly at_risk_stage_total: number;
+  readonly at_risk_stages: readonly DashboardAtRiskStage[];
+}
 
 export interface DashboardSummary {
   readonly business_date: ISODate;
@@ -386,6 +569,7 @@ export interface DashboardSummary {
     readonly report_total: number;
   }[];
   readonly risk_projects: readonly ProjectSummary[];
+  readonly workflow_attention?: DashboardWorkflowAttention;
 }
 
 export type DashboardResponse = ApiSuccess<DashboardSummary>;

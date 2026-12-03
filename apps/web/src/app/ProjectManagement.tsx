@@ -1,14 +1,17 @@
 import type {
   ProjectCreateOptions,
   ProjectDetail,
+  ProjectStageSummary,
   ProjectStatus,
   ProjectUserOption,
   RiskLevel,
+  TaskStatus,
 } from '@wztk/contracts';
 import { type FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import {
+  addCommissioningStages,
   addProjectMember,
   addProjectMemberByName,
   addProjectStage,
@@ -18,8 +21,10 @@ import {
   fetchProjectCreateOptions,
   fetchProjectMemberOptions,
   removeProjectMember,
+  updateProjectStage,
   updateProjectStatus,
 } from '../shared/api/client';
+import './project-milestones.css';
 
 export function CreateProjectPage() {
   const navigate = useNavigate();
@@ -235,13 +240,6 @@ export function ProjectManagement({
     (engineer) =>
       engineer.display_name.trim().toLocaleLowerCase() === nameQuery,
   );
-  const stageStatus: Readonly<Record<string, string>> = {
-    TODO: '待开始',
-    IN_PROGRESS: '进行中',
-    DONE: '已完成',
-    BLOCKED: '受阻',
-    CANCELLED: '已取消',
-  };
 
   async function loadEngineers() {
     setOptionError('');
@@ -317,7 +315,7 @@ export function ProjectManagement({
         if (event.currentTarget.open && !engineers) void loadEngineers();
       }}
     >
-      <summary>项目设置、阶段和成员</summary>
+      <summary>项目设置和成员</summary>
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -363,45 +361,6 @@ export function ProjectManagement({
           </label>
           <button disabled={saving}>保存项目状态</button>
         </form>
-        <div>
-          <p>
-            <strong>阶段</strong>
-          </p>
-          <ul className="project-settings-list">
-            {project.stages.map((stage) => (
-              <li key={stage.id}>
-                {stage.sequence}. {stage.name} ·{' '}
-                {stageStatus[stage.status] ?? stage.status}
-              </li>
-            ))}
-          </ul>
-          <form
-            className="stack-form"
-            onSubmit={(event) =>
-              void save(
-                event,
-                (fields) =>
-                  addProjectStage(project.id, {
-                    name: String(fields.get('name')).trim(),
-                    planned_end_on:
-                      String(fields.get('planned_end_on')) || undefined,
-                  }),
-                '阶段已添加。',
-                true,
-              )
-            }
-          >
-            <label>
-              阶段名称
-              <input name="name" maxLength={120} required />
-            </label>
-            <label>
-              阶段计划完成日期
-              <input type="date" name="planned_end_on" />
-            </label>
-            <button disabled={saving}>添加阶段</button>
-          </form>
-        </div>
         <div>
           <p>
             <strong>成员</strong>
@@ -548,5 +507,428 @@ export function ProjectManagement({
         </div>
       </div>
     </details>
+  );
+}
+
+const stageStatuses: Record<TaskStatus, string> = {
+  TODO: '待开始',
+  IN_PROGRESS: '进行中',
+  BLOCKED: '受阻',
+  DONE: '已完成',
+  CANCELLED: '已取消',
+};
+
+const templateStages = ['单机调试', '联机试运行', '验收', '移交'];
+const shanghaiDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function ProjectMilestones({
+  project,
+  canManage,
+  onChanged,
+}: {
+  project: ProjectDetail;
+  canManage: boolean;
+  onChanged: () => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const currentStage =
+    project.stages.find(
+      ({ status }) => status === 'IN_PROGRESS' || status === 'BLOCKED',
+    ) ?? project.stages.find(({ status }) => status === 'TODO');
+  const today = shanghaiDate.format(new Date());
+  const owners = new Map<string, string>([
+    [project.manager.id, project.manager.display_name],
+  ]);
+  for (const member of project.members) {
+    if (
+      (!member.account_status || member.account_status === 'ACTIVE') &&
+      member.joined_on <= today &&
+      (!member.left_on || member.left_on >= today)
+    ) {
+      owners.set(member.user_id, member.display_name);
+    }
+  }
+  const hasMissingTemplateStages = templateStages.some(
+    (name) => !project.stages.some((stage) => stage.name === name),
+  );
+
+  async function addStages(
+    action: () => Promise<unknown>,
+    ok: string,
+    form?: HTMLFormElement,
+  ) {
+    setSaving(true);
+    setMessage('');
+    setError('');
+    try {
+      await action();
+      form?.reset();
+      await onChanged();
+      setMessage(ok);
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function addCustomStage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    await addStages(
+      () =>
+        addProjectStage(project.id, {
+          name: String(fields.get('name')).trim(),
+          planned_end_on: String(fields.get('planned_end_on')) || undefined,
+        }),
+      '阶段已添加。',
+      form,
+    );
+  }
+
+  return (
+    <section
+      className="panel project-milestones"
+      aria-labelledby="project-milestone-title"
+    >
+      <header className="project-milestones-heading">
+        <div>
+          <h2 id="project-milestone-title">项目里程碑</h2>
+          <p className="muted">
+            {currentStage ? (
+              <>
+                当前阶段 <strong>{currentStage.name}</strong>
+              </>
+            ) : project.stages.length > 0 ? (
+              '当前无待办阶段。'
+            ) : (
+              '尚未设置项目阶段。'
+            )}
+          </p>
+        </div>
+        {canManage && hasMissingTemplateStages && (
+          <button
+            className="button-secondary"
+            type="button"
+            disabled={saving}
+            onClick={() =>
+              void addStages(
+                () => addCommissioningStages(project.id),
+                '已添加标准调试阶段。',
+              )
+            }
+          >
+            添加标准调试阶段
+          </button>
+        )}
+      </header>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      {message && <p role="status">{message}</p>}
+      {project.stages.length > 0 && (
+        <ol className="milestone-list">
+          {project.stages.map((stage) => (
+            <li key={stage.id}>
+              <MilestoneCard
+                stage={stage}
+                projectId={project.id}
+                owners={owners}
+                canManage={canManage}
+                current={stage.id === currentStage?.id}
+                today={today}
+                onChanged={onChanged}
+              />
+            </li>
+          ))}
+        </ol>
+      )}
+      {canManage && (
+        <details className="milestone-edit">
+          <summary>添加自定义阶段</summary>
+          <form
+            className="stack-form compact-form"
+            onSubmit={(event) => void addCustomStage(event)}
+          >
+            <label>
+              阶段名称
+              <input name="name" maxLength={120} required />
+            </label>
+            <label>
+              阶段计划完成日期
+              <input type="date" name="planned_end_on" />
+            </label>
+            <button disabled={saving}>添加阶段</button>
+          </form>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function MilestoneCard({
+  stage,
+  projectId,
+  owners,
+  canManage,
+  current,
+  today,
+  onChanged,
+}: {
+  stage: ProjectStageSummary;
+  projectId: string;
+  owners: ReadonlyMap<string, string>;
+  canManage: boolean;
+  current: boolean;
+  today: string;
+  onChanged: () => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const inProgress = stage.status !== 'DONE' && stage.status !== 'CANCELLED';
+  const overdue =
+    inProgress && stage.planned_end_on && stage.planned_end_on < today;
+  const slipped =
+    inProgress &&
+    stage.planned_end_on &&
+    stage.expected_end_on &&
+    stage.expected_end_on > stage.planned_end_on;
+  return (
+    <article
+      className="milestone-card workflow-target"
+      id={'stage-' + stage.id}
+      tabIndex={-1}
+    >
+      <header className="project-milestones-heading">
+        <h3>{stage.name}</h3>
+        <span
+          className={
+            overdue || slipped || stage.status === 'BLOCKED'
+              ? 'milestone-status milestone-risk'
+              : 'milestone-status'
+          }
+        >
+          {stageStatuses[stage.status]}
+          {overdue ? ' · 已超计划' : slipped ? ' · 预计延期' : ''}
+        </span>
+      </header>
+      <dl className="milestone-dates">
+        <div>
+          <dt>原计划</dt>
+          <dd>{stage.planned_end_on ?? '未设定'}</dd>
+        </div>
+        <div>
+          <dt>预计完成</dt>
+          <dd>{stage.expected_end_on ?? '未设定'}</dd>
+        </div>
+        <div>
+          <dt>实际完成</dt>
+          <dd>
+            {stage.completed_at
+              ? shanghaiDate.format(new Date(stage.completed_at))
+              : '未记录'}
+          </dd>
+        </div>
+        <div>
+          <dt>负责人</dt>
+          <dd>{stage.owner?.display_name ?? '未指定'}</dd>
+        </div>
+      </dl>
+      {(current ||
+        stage.blocker ||
+        stage.next_action ||
+        stage.acceptance_evidence) && (
+        <dl className="milestone-notes">
+          {(current || stage.blocker) && (
+            <div>
+              <dt>阻塞</dt>
+              <dd>{stage.blocker ?? '未记录'}</dd>
+            </div>
+          )}
+          {(current || stage.next_action) && (
+            <div>
+              <dt>下一步</dt>
+              <dd>{stage.next_action ?? '未记录'}</dd>
+            </div>
+          )}
+          {stage.acceptance_evidence && (
+            <div>
+              <dt>验收依据</dt>
+              <dd>{stage.acceptance_evidence}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {canManage && stage.version !== undefined && (
+        <>
+          <button
+            className="button-secondary"
+            type="button"
+            aria-expanded={editing}
+            onClick={() => setEditing(!editing)}
+          >
+            {editing ? '收起阶段编辑' : '编辑阶段'}
+          </button>
+          {editing && (
+            <MilestoneForm
+              key={stage.version}
+              projectId={projectId}
+              stage={stage}
+              version={stage.version}
+              owners={owners}
+              onSaved={async () => {
+                await onChanged();
+                setEditing(false);
+              }}
+            />
+          )}
+        </>
+      )}
+    </article>
+  );
+}
+
+function MilestoneForm({
+  projectId,
+  stage,
+  version,
+  owners,
+  onSaved,
+}: {
+  projectId: string;
+  stage: ProjectStageSummary;
+  version: number;
+  owners: ReadonlyMap<string, string>;
+  onSaved: () => Promise<void>;
+}) {
+  const [status, setStatus] = useState(stage.status);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const read = (name: string) =>
+      String(fields.get(name) ?? '').trim() || null;
+    setSaving(true);
+    setError('');
+    try {
+      await updateProjectStage(projectId, stage.id, {
+        version,
+        status,
+        owner_id: read('owner_id'),
+        planned_end_on: read('planned_end_on'),
+        expected_end_on: read('expected_end_on'),
+        blocker: read('blocker'),
+        next_action: read('next_action'),
+        acceptance_evidence: read('acceptance_evidence'),
+      });
+      await onSaved();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      className="stack-form compact-form milestone-form"
+      onSubmit={(event) => void submit(event)}
+    >
+      <label>
+        阶段状态
+        <select
+          name="status"
+          value={status}
+          onChange={(event) => setStatus(event.target.value as TaskStatus)}
+        >
+          {Object.entries(stageStatuses).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        阶段负责人
+        <select name="owner_id" defaultValue={stage.owner?.id ?? ''}>
+          <option value="">未指定</option>
+          {stage.owner && !owners.has(stage.owner.id) && (
+            <option value={stage.owner.id}>
+              {stage.owner.display_name}（原负责人）
+            </option>
+          )}
+          {[...owners].map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        原计划完成日
+        <input
+          type="date"
+          name="planned_end_on"
+          defaultValue={stage.planned_end_on}
+        />
+      </label>
+      <label>
+        预计完成日
+        <input
+          type="date"
+          name="expected_end_on"
+          defaultValue={stage.expected_end_on}
+        />
+      </label>
+      <label>
+        阻塞原因
+        <textarea
+          name="blocker"
+          maxLength={2000}
+          rows={2}
+          defaultValue={stage.blocker}
+        />
+      </label>
+      <label>
+        下一步
+        <textarea
+          name="next_action"
+          maxLength={2000}
+          rows={2}
+          defaultValue={stage.next_action}
+        />
+      </label>
+      <label>
+        验收依据
+        <textarea
+          name="acceptance_evidence"
+          maxLength={2000}
+          rows={2}
+          required={
+            status === 'DONE' &&
+            (stage.status !== 'DONE' || Boolean(stage.acceptance_evidence))
+          }
+          defaultValue={stage.acceptance_evidence}
+          placeholder="例如验收记录编号和通过的检查项"
+        />
+      </label>
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+      <button disabled={saving}>{saving ? '保存中…' : '保存阶段'}</button>
+    </form>
   );
 }

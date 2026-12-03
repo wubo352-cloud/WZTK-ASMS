@@ -4,6 +4,12 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 
+import {
+  verifyAssignmentReminder,
+  verifyFailedRetestReminder,
+  verifyFieldReporting,
+} from './verify-field-reporting.mjs';
+
 const origin = 'http://127.0.0.1:5173';
 const launcher = fileURLToPath(
   new URL('./start-local-trial.mjs', import.meta.url),
@@ -14,6 +20,10 @@ const namedMemberDisplay = `虚构验收成员 ${projectNo.slice(-8)}`;
 const rootCause = '虚构原因：工位触发阈值设置偏低。';
 const solution = '虚构措施：调整触发阈值并复测。';
 const verificationResult = '模拟连续试运行通过，测试物料复核完成。';
+const sampleImage = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQaXL8DwADXAHXH88SOQAAAABJRU5ErkJggg==',
+  'base64',
+);
 const failedVerification = '模拟首轮验证未通过，请复核低速工况。';
 const nextStep = '复测低速和常速工况，记录传感器触发结果。';
 const assignmentReason = '由项目成员负责复现并验证整改效果。';
@@ -151,17 +161,24 @@ function assertIssueHistory(history, { engineerId, managerId, supervisorId }) {
   );
 }
 
-async function request(path, status, { method = 'GET', session, body } = {}) {
+async function request(
+  path,
+  status,
+  { method = 'GET', session, body, binary = false } = {},
+) {
   const headers = new Headers({ accept: 'application/json' });
   if (session?.accessToken)
     headers.set('authorization', `Bearer ${session.accessToken}`);
   if (session?.cookie) headers.set('cookie', session.cookie);
-  if (body !== undefined) headers.set('content-type', 'application/json');
+  const multipart = body instanceof FormData;
+  if (body !== undefined && !multipart) {
+    headers.set('content-type', 'application/json');
+  }
 
   const response = await fetch(`${origin}/api/v1${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: multipart ? body : JSON.stringify(body),
     redirect: 'error',
     signal: AbortSignal.timeout(8000),
   });
@@ -174,8 +191,70 @@ async function request(path, status, { method = 'GET', session, body } = {}) {
     return undefined;
   }
 
+  if (binary) {
+    return {
+      bytes: Buffer.from(await response.arrayBuffer()),
+      type: response.headers.get('content-type'),
+      cache: response.headers.get('cache-control'),
+    };
+  }
   const payload = await response.json();
   return path === '/health' ? payload : payload.data;
+}
+
+async function verifyIssueAttachments(path, engineer, executive) {
+  const filename = '虚构报警截图.png';
+  function form(bytes) {
+    const multipart = new FormData();
+    multipart.append(
+      'image',
+      new Blob([bytes], { type: 'image/png' }),
+      filename,
+    );
+    return multipart;
+  }
+  await request(path, 403, {
+    method: 'POST',
+    session: executive,
+    body: form(sampleImage),
+  });
+  await request(path, 400, {
+    method: 'POST',
+    session: engineer,
+    body: form(Buffer.from('Not an image')),
+  });
+  await request(path, 400, {
+    method: 'POST',
+    session: engineer,
+    body: form(sampleImage.subarray(0, -12)),
+  });
+  const added = await request(path, 201, {
+    method: 'POST',
+    session: engineer,
+    body: form(sampleImage),
+  });
+  assert.equal(added.filename, filename);
+  assert.equal(added.mime_type, 'image/png');
+  assert.equal(added.file_size_bytes, sampleImage.length);
+  const repeated = await request(path, 201, {
+    method: 'POST',
+    session: engineer,
+    body: form(sampleImage),
+  });
+  assert.equal(repeated.id, added.id);
+  const attachments = await request(path, 200, { session: executive });
+  assert.deepEqual(
+    attachments.map(({ id }) => id),
+    [added.id],
+  );
+  const content = await request(`${path}/${added.id}/content`, 200, {
+    session: executive,
+    binary: true,
+  });
+  assert.equal(content.type, 'image/png');
+  assert.equal(content.cache, 'private, no-store');
+  assert.deepEqual(content.bytes, sampleImage);
+  return added.id;
 }
 
 async function login(loginName, role, sessions) {
@@ -391,11 +470,19 @@ async function runBusinessFlow(sessions) {
   assert.equal(sameReport.id, report.id, '同一日报请求应只创建一条记录');
 
   const issueUrl = `${endpoint}/issues`;
+  const occurrence = new Date(
+    Date.parse(`${before.business_date}T00:00:00.000+08:00`) -
+      24 * 60 * 60 * 1000,
+  ).toISOString();
   const issueBody = {
     project_id: project.id,
     daily_report_id: report.id,
     title: '虚构验收问题：上料工位误检',
     description: '使用虚构物料模拟误检并验证闭环。',
+    equipment: '虚构上料机',
+    station: '验收工位 A',
+    alarm_code: 'SIM-E042',
+    discovered_at: occurrence,
     category: 'QUALITY',
     risk_level: 'HIGH',
     client_request_id: randomUUID(),
@@ -439,6 +526,12 @@ async function runBusinessFlow(sessions) {
     before.issue_status_counts.OPEN + 1,
   );
   const issueDetailUrl = `${issueUrl}/${issue.id}`;
+  const attachmentPath = `${issueDetailUrl}/attachments`;
+  const attachmentId = await verifyIssueAttachments(
+    attachmentPath,
+    engineer,
+    executive,
+  );
   const transitionUrl = `${issueDetailUrl}/transition`;
   const historyUrl = `${issueDetailUrl}/history`;
   issue = await request(transitionUrl, 200, {
@@ -484,6 +577,7 @@ async function runBusinessFlow(sessions) {
   assert.equal(issue.due_on, before.business_date);
   assert.equal(issue.next_step, nextStep);
   assert.equal(issue.version, assignment.version + 1);
+  await verifyAssignmentReminder({ request, issue, engineer, executive });
   await request(assignmentUrl, 409, {
     method: 'PATCH',
     session: manager,
@@ -528,6 +622,7 @@ async function runBusinessFlow(sessions) {
     returnedIssue.latest_event.verification_result,
     failedVerification,
   );
+  await verifyFailedRetestReminder({ request, issue, engineer });
   issue = await request(transitionUrl, 200, {
     method: 'PATCH',
     session: engineer,
@@ -583,6 +678,9 @@ async function runBusinessFlow(sessions) {
   assert.equal(registeredIssue.project_name, newProject.name);
   assert.equal(registeredIssue.issue_no, issue.issue_no);
   assert.equal(registeredIssue.title, issue.title);
+  assert.equal(registeredIssue.alarm_code, issueBody.alarm_code);
+  assert.equal(registeredIssue.discovered_at, occurrence);
+  assert.ok(Date.parse(registeredIssue.created_at) > Date.parse(occurrence));
   assert.equal(registeredIssue.description, issue.description);
   assert.equal(registeredIssue.category, 'QUALITY');
   assert.equal(registeredIssue.risk_level, 'HIGH');
@@ -607,6 +705,9 @@ async function runBusinessFlow(sessions) {
       session: engineer,
     });
     assert.ok(limitedRegister.every((item) => item.project_id !== project.id));
+    await request(`${attachmentPath}/${attachmentId}/content`, 403, {
+      session: engineer,
+    });
   } finally {
     await request(memberUrl, 200, { method: 'PUT', session: manager });
   }
@@ -653,8 +754,19 @@ async function runBusinessFlow(sessions) {
       scopedIssues.filter((item) => item.status === status).length,
     );
   }
+  const milestones = await verifyFieldReporting({
+    request,
+    endpoint,
+    project,
+    issue,
+    manager,
+    supervisor,
+    engineer,
+    executive,
+    businessDate: after.business_date,
+  });
   console.log(
-    '客户、项目、成员、日报与问题关联、分派及验证退回、问题台账、看板和数据范围检查通过。',
+    '客户、项目、成员、日报闭环、现场附件、里程碑、周报、提醒、复盘和数据范围检查通过。',
   );
 
   return {
@@ -663,6 +775,8 @@ async function runBusinessFlow(sessions) {
     issueId: issue.id,
     namedMemberId: namedMember.id,
     assignmentDueOn: assignment.due_on,
+    attachmentId,
+    milestones,
     actors,
   };
 }
@@ -680,6 +794,8 @@ try {
     issueId,
     namedMemberId,
     assignmentDueOn,
+    attachmentId,
+    milestones,
     actors,
   } = await withTrialApp(runBusinessFlow);
   await withTrialApp(async (sessions) => {
@@ -690,6 +806,15 @@ try {
     );
     const project = await request(endpoint, 200, { session: supervisor });
     assert.equal(project.project_no, projectNo);
+    const passedStage = project.stages.find(
+      (item) => item.id === milestones.acceptanceStageId,
+    );
+    assert.equal(passedStage?.status, 'DONE');
+    assert.ok(passedStage?.acceptance_evidence);
+    const forecastStage = project.stages.find(
+      (item) => item.id === milestones.forecastStageId,
+    );
+    assert.ok(forecastStage?.expected_end_on > forecastStage?.planned_end_on);
     const namedMember = project.members.find(
       (item) => item.id === namedMemberId,
     );
@@ -718,6 +843,15 @@ try {
       }),
       actors,
     );
+    const photo = await request(
+      `${endpoint}/issues/${issueId}/attachments/${attachmentId}/content`,
+      200,
+      {
+        session: supervisor,
+        binary: true,
+      },
+    );
+    assert.deepEqual(photo.bytes, sampleImage);
   });
   console.log(`重启后读取通过。虚构验收项目 ${projectNo} 保留在本机数据库。`);
 } catch (error) {

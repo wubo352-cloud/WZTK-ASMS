@@ -40,9 +40,15 @@ import {
 } from '../shared/api/client';
 import { DailyReportForm } from './DailyReportForm';
 import { DashboardPage } from './DashboardPage';
+import { FieldFollowupPage, IssueLessonsPage } from './FieldFollowupPages';
+import { IssueAttachments } from './IssueAttachments';
 import { issueCategories } from './issue-labels';
 import { IssueRegister } from './IssueRegister';
-import { CreateProjectPage, ProjectManagement } from './ProjectManagement';
+import {
+  CreateProjectPage,
+  ProjectManagement,
+  ProjectMilestones,
+} from './ProjectManagement';
 import { createRequestId } from './request-id';
 
 type SessionState =
@@ -174,6 +180,11 @@ function AuthenticatedShell({
   const navigate = useNavigate();
   const canViewDashboard = user.role_code !== 'ENGINEER';
   const homePath = canViewDashboard ? '/dashboard' : '/projects';
+  const canSeeReminders = [
+    'PROJECT_MANAGER',
+    'AFTER_SALES_SUPERVISOR',
+    'ENGINEER',
+  ].includes(user.role_code);
   const canCreateProject = ['SYSTEM_ADMIN', 'AFTER_SALES_SUPERVISOR'].includes(
     user.role_code,
   );
@@ -212,6 +223,8 @@ function AuthenticatedShell({
         {canViewDashboard && <NavLink to="/dashboard">首页</NavLink>}
         <NavLink to="/projects">项目</NavLink>
         <NavLink to="/issues">问题台账</NavLink>
+        {canSeeReminders && <NavLink to="/follow-up">提醒</NavLink>}
+        <NavLink to="/lessons">复盘与验收</NavLink>
       </nav>
       <main className="workspace-main">
         <Routes>
@@ -234,6 +247,17 @@ function AuthenticatedShell({
             element={<ProjectPage user={user} />}
           />
           <Route path="/issues" element={<IssueRegister userId={user.id} />} />
+          <Route
+            path="/follow-up"
+            element={
+              canSeeReminders ? (
+                <FieldFollowupPage />
+              ) : (
+                <Navigate to={homePath} replace />
+              )
+            }
+          />
+          <Route path="/lessons" element={<IssueLessonsPage />} />
           <Route
             path="/dashboard"
             element={
@@ -358,7 +382,9 @@ function ProjectWorkspace({
   const targetId = hash.slice(1) || (targetIssue ? `issue-${targetIssue}` : '');
   const targetLoaded =
     issues.some(({ id }) => targetId === `issue-${id}`) ||
-    reports.some(({ id }) => targetId === `report-${id}`);
+    reports.some(({ id }) => targetId === `report-${id}`) ||
+    project?.stages.some(({ id }) => targetId === `stage-${id}`) ||
+    false;
 
   async function reload() {
     try {
@@ -434,6 +460,11 @@ function ProjectWorkspace({
           onChanged={reload}
         />
       )}
+      <ProjectMilestones
+        project={project}
+        canManage={canManage}
+        onChanged={reload}
+      />
       <section className="content-grid">
         <div className="content-column">
           <section className="panel">
@@ -714,12 +745,24 @@ function IssueForm({
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
+    const occurredAt = String(data.get('discovered_at') ?? '');
+    const discoveredAt = occurredAt
+      ? new Date(`${occurredAt}+08:00`)
+      : undefined;
+    if (discoveredAt && !Number.isFinite(discoveredAt.valueOf())) {
+      setError('请填写有效的发生时间。');
+      return;
+    }
     const payload = {
       project_id: project.id,
       ...(report ? { daily_report_id: report.id } : {}),
       owner_id: String(data.get('owner_id') ?? '') || undefined,
       title: String(data.get('title')).trim(),
       description: String(data.get('description')).trim(),
+      equipment: String(data.get('equipment') ?? '').trim() || undefined,
+      station: String(data.get('station') ?? '').trim() || undefined,
+      alarm_code: String(data.get('alarm_code') ?? '').trim() || undefined,
+      discovered_at: discoveredAt?.toISOString(),
       category: String(data.get('category')) as IssueCategory,
       risk_level: String(data.get('risk_level')) as RiskLevel,
       due_on: String(data.get('due_on')) || undefined,
@@ -797,6 +840,28 @@ function IssueForm({
               maxLength={10000}
               defaultValue={report?.content}
               required
+            />
+          </label>
+          <label>
+            设备名称或编号
+            <input name="equipment" maxLength={120} />
+          </label>
+          <label>
+            工位
+            <input name="station" maxLength={120} />
+          </label>
+          <label>
+            报警码
+            <input name="alarm_code" maxLength={80} />
+          </label>
+          <label>
+            实际发生时间（北京时间，选填）
+            <input
+              type="datetime-local"
+              name="discovered_at"
+              max={new Date(Date.now() + 8 * 60 * 60 * 1000)
+                .toISOString()
+                .slice(0, 16)}
             />
           </label>
           {owners.length > 0 && (
@@ -958,6 +1023,17 @@ function IssueItem({
       </div>
       <h3>{issue.title}</h3>
       <p>{issue.description}</p>
+      {issue.equipment && <p>设备 · {issue.equipment}</p>}
+      {issue.station && <p>工位 · {issue.station}</p>}
+      {issue.alarm_code && <p>报警码 · {issue.alarm_code}</p>}
+      {issue.discovered_at && (
+        <p>
+          发现时间 ·{' '}
+          <time dateTime={issue.discovered_at}>
+            {workflowHistoryTime.format(new Date(issue.discovered_at))}
+          </time>
+        </p>
+      )}
       <p>
         负责人 ·{' '}
         {owner?.display_name ??
@@ -1156,6 +1232,11 @@ function IssueItem({
         projectId={projectId}
         issueId={issue.id}
         version={issue.version}
+      />
+      <IssueAttachments
+        projectId={projectId}
+        issueId={issue.id}
+        canUpload={canWrite}
       />
     </article>
   );

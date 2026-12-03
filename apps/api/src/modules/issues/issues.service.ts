@@ -16,6 +16,7 @@ import type {
   IssueStatus,
   IssueSummary,
   IssueTransitionRequest,
+  IssueWeeklyReport,
   RiskLevel,
   UserSummary,
 } from '@wztk/contracts';
@@ -33,6 +34,13 @@ import { PermissionCodes } from '../authorization/authorization.constants';
 import { ProjectDataScopeService } from '../authorization/project-data-scope.service';
 import { dateOnly } from '../projects/projects.service';
 import { IssueTransitionPolicy } from './issue-transition.policy';
+import { optionalIssueDiscoveryTime } from './issue-discovery-time';
+import {
+  buildWeeklyIssueRow,
+  parseIssueReportPeriod,
+  summarizeIssueWeek,
+  weeklyIssueActions,
+} from './issue-weekly-report';
 
 const CATEGORIES: readonly IssueCategory[] = [
   'MECHANICAL',
@@ -64,6 +72,9 @@ const issueRegisterSelect = {
   issue_no: true,
   title: true,
   description: true,
+  equipment: true,
+  station: true,
+  alarm_code: true,
   category: true,
   risk_level: true,
   status: true,
@@ -141,9 +152,73 @@ export class IssuesService {
         project: this.projectScope.buildProjectFilter(user, 'READ'),
       },
       orderBy: [{ discovered_at: 'desc' }, { id: 'desc' }],
-      select: issueRegisterSelect,
+      select: {
+        ...issueRegisterSelect,
+        logs: {
+          where: { OR: [{ action: 'CLOSE' }, { to_status: 'CLOSED' }] },
+          orderBy: { created_at: 'asc' },
+          select: { created_at: true },
+        },
+      },
     });
-    return issues.map(toRegisterRow);
+    return issues.map((issue) => {
+      const closures = issue.logs.map((log) => log.created_at.toISOString());
+      return toRegisterRow(issue, closures);
+    });
+  }
+
+  async weekly(
+    user: UserSummary,
+    start: string,
+    end: string,
+  ): Promise<IssueWeeklyReport> {
+    const period = parseIssueReportPeriod(start, end);
+    const projectFilter = this.projectScope.buildProjectFilter(user, 'READ');
+    const [projects, issues] = await this.database.$transaction(
+      [
+        this.database.project.findMany({
+          where: projectFilter,
+          select: { id: true, project_no: true, name: true },
+          orderBy: [{ project_no: 'asc' }, { id: 'asc' }],
+        }),
+        this.database.issue.findMany({
+          where: {
+            deleted_at: null,
+            created_at: { lt: new Date(period.upper) },
+            project: projectFilter,
+          },
+          orderBy: [{ discovered_at: 'desc' }, { id: 'desc' }],
+          select: {
+            ...issueRegisterSelect,
+            logs: {
+              where: {
+                action: { in: [...weeklyIssueActions] },
+                created_at: { lt: new Date(period.upper) },
+              },
+              orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+              select: {
+                action: true,
+                from_status: true,
+                to_status: true,
+                created_at: true,
+              },
+            },
+          },
+        }),
+      ],
+      { isolationLevel: 'RepeatableRead' },
+    );
+    const rows = issues.map((issue) =>
+      buildWeeklyIssueRow(toRegisterRow(issue), issue.logs, period),
+    );
+    return {
+      start,
+      end,
+      timezone: 'Asia/Shanghai',
+      projects,
+      rows,
+      totals: summarizeIssueWeek(rows),
+    };
   }
 
   async history(
@@ -462,6 +537,10 @@ export class IssuesService {
       owner_id: optionalText(body.owner_id, 'owner_id', 36),
       title: requiredText(body.title, 'title', 160),
       description: requiredText(body.description, 'description', 10000),
+      equipment: optionalText(body.equipment, 'equipment', 120),
+      station: optionalText(body.station, 'station', 120),
+      alarm_code: optionalText(body.alarm_code, 'alarm_code', 80),
+      discovered_at: optionalIssueDiscoveryTime(body.discovered_at),
       category: enumValue(body.category, 'category', CATEGORIES),
       risk_level:
         body.risk_level === undefined
@@ -575,6 +654,7 @@ function toHistoryEvent(
 
 function toRegisterRow(
   issue: Prisma.IssueGetPayload<{ select: typeof issueRegisterSelect }>,
+  closures: readonly string[] = [],
 ): IssueRegisterRow {
   return {
     id: issue.id,
@@ -584,6 +664,9 @@ function toRegisterRow(
     issue_no: issue.issue_no,
     title: issue.title,
     description: issue.description,
+    ...(issue.equipment ? { equipment: issue.equipment } : {}),
+    ...(issue.station ? { station: issue.station } : {}),
+    ...(issue.alarm_code ? { alarm_code: issue.alarm_code } : {}),
     category: issue.category,
     risk_level: issue.risk_level,
     status: issue.status,
@@ -595,6 +678,7 @@ function toRegisterRow(
     updated_at: issue.updated_at.toISOString(),
     ...(issue.due_on ? { due_on: dateOnly(issue.due_on) } : {}),
     ...(issue.closed_at ? { closed_at: issue.closed_at.toISOString() } : {}),
+    ...(closures.length ? { closed_events_at: closures } : {}),
     ...(issue.root_cause !== null ? { root_cause: issue.root_cause } : {}),
     ...(issue.solution !== null ? { solution: issue.solution } : {}),
     ...(issue.verification_result !== null
@@ -611,6 +695,10 @@ function toSummary(issue: {
   owner_id: string | null;
   title: string;
   description: string;
+  equipment: string | null;
+  station: string | null;
+  alarm_code: string | null;
+  discovered_at: Date;
   status: IssueStatus;
   category: IssueCategory;
   risk_level: RiskLevel;
@@ -629,6 +717,12 @@ function toSummary(issue: {
     ...(issue.owner_id ? { owner_id: issue.owner_id } : {}),
     title: issue.title,
     description: issue.description,
+    ...(issue.equipment ? { equipment: issue.equipment } : {}),
+    ...(issue.station ? { station: issue.station } : {}),
+    ...(issue.alarm_code ? { alarm_code: issue.alarm_code } : {}),
+    ...(issue.discovered_at
+      ? { discovered_at: issue.discovered_at.toISOString() }
+      : {}),
     status: issue.status,
     category: issue.category,
     risk_level: issue.risk_level,

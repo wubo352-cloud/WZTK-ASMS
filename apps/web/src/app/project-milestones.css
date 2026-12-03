@@ -1,0 +1,97 @@
+.project-milestones {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.project-milestones h2,
+.project-milestones h3,
+.project-milestones p {
+  margin: 0;
+}
+
+.project-milestones-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.9rem;
+}
+
+.project-milestones-heading .muted {
+  margin-block-start: 0.35rem;
+}
+
+.milestone-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 0.65rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.milestone-card {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+}
+
+.milestone-card button {
+  justify-self: start;
+}
+
+.milestone-status {
+  color: #164578;
+  background: #e8f1fa;
+  border-radius: 0.4rem;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.milestone-risk {
+  color: #844011;
+  background: #fff1d7;
+}
+
+.milestone-dates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 0.75rem;
+  margin: 0;
+}
+
+.milestone-notes {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+}
+
+.milestone-dates dt,
+.milestone-notes dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.milestone-dates dd,
+.milestone-notes dd {
+  margin: 0.12rem 0 0;
+}
+
+.milestone-notes dd {
+  white-space: pre-wrap;
+}
+
+.milestone-edit summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.milestone-form {
+  margin: 0;
+  min-width: 0;
+}

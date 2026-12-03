@@ -17,6 +17,7 @@ import type {
   ProjectStageSummary,
   ProjectSummary,
   ProjectUserOption,
+  UpdateProjectStageRequest,
   UpdateProjectStatusRequest,
   UserSummary,
 } from '@wztk/contracts';
@@ -44,6 +45,20 @@ const PROJECT_STATUSES = [
   'ARCHIVED',
 ] as const;
 const RISK_LEVELS = ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
+const STAGE_STATUSES = [
+  'TODO',
+  'IN_PROGRESS',
+  'BLOCKED',
+  'DONE',
+  'CANCELLED',
+] as const;
+const COMMISSIONING_STAGES = [
+  '单机调试',
+  '联机试运行',
+  '验收',
+  '移交',
+] as const;
+
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
 const MANUAL_MEMBER_PASSWORD_HASH = '!disabled-project-roster';
 const DUPLICATE_MEMBER_NAME =
@@ -446,6 +461,153 @@ export class ProjectsService {
     return toProjectStage(stage);
   }
 
+  async updateStage(
+    user: UserSummary,
+    projectId: string,
+    stageId: string,
+    body: UpdateProjectStageRequest,
+  ): Promise<ProjectStageSummary> {
+    assertRequestBody(body);
+    if (!Number.isSafeInteger(body.version) || body.version < 1) {
+      invalid('version', '必须为正整数');
+    }
+    const status = enumValue(body.status, 'status', STAGE_STATUSES);
+    const plannedEndOn = readStageDate(body.planned_end_on, 'planned_end_on');
+    const expectedEndOn = readStageDate(
+      body.expected_end_on,
+      'expected_end_on',
+    );
+    const ownerId = readStageText(body.owner_id, 'owner_id', 36);
+    const blocker = readStageText(body.blocker, 'blocker', 2000);
+    const nextAction = readStageText(body.next_action, 'next_action', 2000);
+    const evidence = readStageText(
+      body.acceptance_evidence,
+      'acceptance_evidence',
+      2000,
+    );
+
+    return this.writeTransaction(async (transaction) => {
+      await this.assertCanManageProject(transaction, user, projectId);
+      const current = await transaction.projectStage.findFirst({
+        where: { id: stageId, project_id: projectId, deleted_at: null },
+        select: projectStageSelect,
+      });
+      if (!current) {
+        throw new NotFoundException({
+          code: 'NOT_FOUND',
+          message: '找不到该项目阶段',
+        });
+      }
+      if (current.version !== body.version)
+        projectConflict('阶段已更新，请刷新后重试');
+      if (ownerId && ownerId !== current.owner?.id) {
+        const today = shanghaiBusinessDay();
+        const owner = await transaction.user.findFirst({
+          where: {
+            id: ownerId,
+            status: 'ACTIVE',
+            deleted_at: null,
+            OR: [
+              {
+                managed_projects: { some: { id: projectId, deleted_at: null } },
+              },
+              {
+                project_memberships: {
+                  some: {
+                    project_id: projectId,
+                    deleted_at: null,
+                    joined_on: { lte: today },
+                    OR: [{ left_on: null }, { left_on: { gte: today } }],
+                  },
+                },
+              },
+            ],
+          },
+          select: { id: true },
+        });
+        if (!owner) invalid('owner_id', '请选择当前项目中账号已启用的成员');
+      }
+      if (
+        status === 'DONE' &&
+        (current.status !== 'DONE' || current.acceptance_evidence) &&
+        !(evidence === undefined ? current.acceptance_evidence : evidence)
+      ) {
+        invalid('acceptance_evidence', '完成阶段前请填写验收依据');
+      }
+      const changed = await transaction.projectStage.updateMany({
+        where: {
+          id: stageId,
+          project_id: projectId,
+          deleted_at: null,
+          version: body.version,
+        },
+        data: {
+          status,
+          planned_end_on: plannedEndOn,
+          expected_end_on: expectedEndOn,
+          owner_id: ownerId,
+          blocker,
+          next_action: nextAction,
+          acceptance_evidence: evidence,
+          completed_at:
+            status === 'DONE'
+              ? current.status === 'DONE'
+                ? current.completed_at
+                : new Date()
+              : null,
+          updated_by: user.id,
+          version: { increment: 1 },
+        },
+      });
+      if (changed.count !== 1) projectConflict('阶段已更新，请刷新后重试');
+      return toProjectStage(
+        await transaction.projectStage.findUniqueOrThrow({
+          where: { id: stageId },
+          select: projectStageSelect,
+        }),
+      );
+    });
+  }
+
+  async addCommissioningStages(
+    user: UserSummary,
+    projectId: string,
+  ): Promise<readonly ProjectStageSummary[]> {
+    return this.writeTransaction(async (transaction) => {
+      await this.assertCanManageProject(transaction, user, projectId);
+      const stages = await transaction.projectStage.findMany({
+        where: { project_id: projectId },
+        select: { name: true, sequence: true, deleted_at: true },
+        orderBy: { sequence: 'desc' },
+      });
+      const activeNames = new Set(
+        stages.filter((stage) => !stage.deleted_at).map((stage) => stage.name),
+      );
+      const missing = COMMISSIONING_STAGES.filter(
+        (name) => !activeNames.has(name),
+      );
+      if (missing.length > 0) {
+        const lastSequence = stages[0]?.sequence ?? 0;
+        await transaction.projectStage.createMany({
+          data: missing.map((name, index) => ({
+            name,
+            sequence: lastSequence + index + 1,
+            project_id: projectId,
+            created_by: user.id,
+            updated_by: user.id,
+          })),
+        });
+      }
+      return (
+        await transaction.projectStage.findMany({
+          where: { project_id: projectId, deleted_at: null },
+          select: projectStageSelect,
+          orderBy: { sequence: 'asc' },
+        })
+      ).map(toProjectStage);
+    });
+  }
+
   private async assertCanManageProject(
     transaction: Prisma.TransactionClient,
     user: UserSummary,
@@ -522,6 +684,13 @@ const projectStageSelect = {
   name: true,
   status: true,
   planned_end_on: true,
+  expected_end_on: true,
+  completed_at: true,
+  owner: { select: userOptionSelect },
+  blocker: true,
+  next_action: true,
+  acceptance_evidence: true,
+  version: true,
 } as const;
 
 const projectDetailSelect = {
@@ -589,6 +758,19 @@ function toProjectStage(
     sequence: stage.sequence,
     name: stage.name,
     status: stage.status,
+    version: stage.version,
+    ...(stage.expected_end_on
+      ? { expected_end_on: dateOnly(stage.expected_end_on) }
+      : {}),
+    ...(stage.completed_at
+      ? { completed_at: stage.completed_at.toISOString() }
+      : {}),
+    ...(stage.owner ? { owner: stage.owner } : {}),
+    ...(stage.blocker ? { blocker: stage.blocker } : {}),
+    ...(stage.next_action ? { next_action: stage.next_action } : {}),
+    ...(stage.acceptance_evidence
+      ? { acceptance_evidence: stage.acceptance_evidence }
+      : {}),
     ...(stage.planned_end_on
       ? { planned_end_on: dateOnly(stage.planned_end_on) }
       : {}),
@@ -629,6 +811,20 @@ function readOptionalDate(value: unknown, field: string): Date | undefined {
   if (date.getUTCFullYear() < 1000)
     invalid(field, '年份必须在 1000 至 9999 之间');
   return date;
+}
+
+function readStageDate(value: unknown, field: string): Date | null | undefined {
+  return value === null ? null : readOptionalDate(value, field);
+}
+
+function readStageText(
+  value: unknown,
+  field: string,
+  maxLength: number,
+): string | null | undefined {
+  if (value === null) return null;
+  if (value === undefined) return undefined;
+  return requiredText(value, field, maxLength);
 }
 
 function shanghaiBusinessDay(): Date {

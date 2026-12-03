@@ -34,7 +34,15 @@ describe('Project onboarding and maintenance', () => {
       update: jest.fn(),
       updateMany: jest.fn(),
     },
-    projectStage: { aggregate: jest.fn(), create: jest.fn() },
+    projectStage: {
+      aggregate: jest.fn(),
+      create: jest.fn(),
+      findFirst: jest.fn(),
+      findMany: jest.fn(),
+      createMany: jest.fn(),
+      updateMany: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
+    },
   };
   const database = {
     ...transaction,
@@ -54,6 +62,158 @@ describe('Project onboarding and maintenance', () => {
     transaction.customer.findFirst.mockResolvedValue({ id: 'customer' });
     transaction.user.findFirst.mockResolvedValue({ id: manager.id });
     transaction.project.findFirst.mockResolvedValue({ id: 'project' });
+  });
+
+  const inProgressStage = {
+    id: 'stage',
+    name: '联机试运行',
+    sequence: 2,
+    status: 'IN_PROGRESS',
+    planned_end_on: new Date('2026-12-03'),
+    expected_end_on: null,
+    completed_at: null,
+    owner: null,
+    blocker: null,
+    next_action: null,
+    acceptance_evidence: null,
+    version: 2,
+  };
+
+  it('scopes stage completion and requires acceptance evidence before stamping the date', async () => {
+    transaction.projectStage.findFirst.mockResolvedValue(inProgressStage);
+    const base = { version: 2, status: 'DONE' } as const;
+    await expect(
+      projects.updateStage(manager, 'project', 'stage', base),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: {
+        fields: [{ field: 'acceptance_evidence', message: expect.any(String) }],
+      },
+    });
+    expect(transaction.projectStage.updateMany).not.toHaveBeenCalled();
+    transaction.projectStage.updateMany.mockResolvedValue({ count: 1 });
+    transaction.projectStage.findUniqueOrThrow.mockResolvedValue({
+      ...inProgressStage,
+      status: 'DONE',
+      completed_at: new Date('2026-12-03T10:00:00.000Z'),
+      acceptance_evidence: '虚构验收记录 A-019',
+      version: 3,
+    });
+
+    const result = await projects.updateStage(manager, 'project', 'stage', {
+      ...base,
+      acceptance_evidence: '虚构验收记录 A-019',
+      expected_end_on: '2026-12-04',
+    });
+
+    expect(result).toMatchObject({
+      completed_at: '2026-12-03T10:00:00.000Z',
+      acceptance_evidence: '虚构验收记录 A-019',
+      version: 3,
+    });
+    expect(transaction.projectStage.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'stage',
+        project_id: 'project',
+        deleted_at: null,
+        version: 2,
+      },
+      data: expect.objectContaining({
+        completed_at: expect.any(Date),
+        expected_end_on: new Date('2026-12-04'),
+        updated_by: manager.id,
+      }),
+    });
+  });
+
+  it('rejects stale versions and new owners outside the project', async () => {
+    transaction.projectStage.findFirst.mockResolvedValue(inProgressStage);
+    await expect(
+      projects.updateStage(manager, 'project', 'stage', {
+        version: 1,
+        status: 'BLOCKED',
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    transaction.user.findFirst.mockResolvedValue(null);
+    await expect(
+      projects.updateStage(manager, 'project', 'stage', {
+        version: 2,
+        status: 'BLOCKED',
+        owner_id: 'outside-member',
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: {
+        fields: [{ field: 'owner_id', message: expect.any(String) }],
+      },
+    });
+    expect(transaction.user.findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: 'outside-member',
+        status: 'ACTIVE',
+        OR: expect.arrayContaining([
+          { managed_projects: { some: { id: 'project', deleted_at: null } } },
+          {
+            project_memberships: {
+              some: expect.objectContaining({
+                project_id: 'project',
+                deleted_at: null,
+              }),
+            },
+          },
+        ]),
+      }),
+      select: { id: true },
+    });
+    expect(transaction.projectStage.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('prevents managing a milestone on an out-of-scope project', async () => {
+    transaction.project.findFirst.mockResolvedValue(null);
+    await expect(
+      projects.updateStage(manager, 'outside', 'stage', {
+        version: 2,
+        status: 'TODO',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(transaction.projectStage.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('appends missing commissioning stages once and leaves present stages intact', async () => {
+    const existing = [
+      {
+        ...inProgressStage,
+        sequence: 4,
+        name: '旧阶段',
+        deleted_at: new Date('2026-12-01'),
+      },
+      { ...inProgressStage, name: '联机试运行', deleted_at: null },
+    ];
+    const full = [
+      existing[1],
+      { ...inProgressStage, name: '单机调试', sequence: 5, deleted_at: null },
+      { ...inProgressStage, name: '验收', sequence: 6, deleted_at: null },
+      { ...inProgressStage, name: '移交', sequence: 7, deleted_at: null },
+    ];
+    transaction.projectStage.findMany
+      .mockResolvedValueOnce(existing)
+      .mockResolvedValueOnce(full)
+      .mockResolvedValueOnce(full)
+      .mockResolvedValueOnce(full);
+    const first = await projects.addCommissioningStages(manager, 'project');
+    const second = await projects.addCommissioningStages(manager, 'project');
+
+    expect(first).toEqual(second);
+    expect(transaction.projectStage.createMany).toHaveBeenCalledTimes(1);
+    expect(transaction.projectStage.createMany).toHaveBeenCalledWith({
+      data: ['单机调试', '验收', '移交'].map((name, index) => ({
+        name,
+        sequence: index + 5,
+        project_id: 'project',
+        created_by: manager.id,
+        updated_by: manager.id,
+      })),
+    });
   });
 
   it('creates a project with its initial stage and manager membership in one write', async () => {

@@ -1,4 +1,9 @@
-import type { DashboardSummary, ProjectSummary } from '@wztk/contracts';
+import type {
+  DashboardAtRiskStage,
+  DashboardSummary,
+  DashboardWorkflowAttention,
+  ProjectSummary,
+} from '@wztk/contracts';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -142,6 +147,12 @@ function Overview({ summary }: { summary: DashboardSummary }) {
         />
         <OverviewMetric label="今日日报" count={summary.today_report_total} />
       </dl>
+      {summary.workflow_attention && (
+        <ManagementAttention
+          attention={summary.workflow_attention}
+          openIssueTotal={summary.open_issue_total}
+        />
+      )}
       <div className="executive-grid">
         <section
           className="panel executive-card"
@@ -237,6 +248,106 @@ function Overview({ summary }: { summary: DashboardSummary }) {
         </section>
       </div>
     </>
+  );
+}
+
+const stageRiskLabel: Record<DashboardAtRiskStage['reason'], string> = {
+  BLOCKED: '受阻',
+  OVERDUE: '已超计划',
+  FORECAST_SLIP: '预计延期',
+};
+
+function ManagementAttention({
+  attention,
+  openIssueTotal,
+}: {
+  attention: DashboardWorkflowAttention;
+  openIssueTotal: number;
+}) {
+  const queues = [
+    { label: '未关闭问题', count: openIssueTotal, to: '/issues?queue=open' },
+    {
+      label: '逾期高风险问题',
+      count: attention.overdue_high_risk_issue_total,
+      to: '/issues?queue=overdue-high-risk',
+    },
+    {
+      label: '待验证问题',
+      count: attention.awaiting_verification_total,
+      to: '/issues?status=VERIFYING',
+    },
+  ];
+  return (
+    <section
+      className="panel executive-card executive-followup"
+      aria-labelledby="executive-followup-title"
+    >
+      <h2 id="executive-followup-title">管理待办</h2>
+      <ul className="executive-queue-links">
+        {queues.map(({ label, count, to }) => (
+          <li key={to}>
+            <Link to={to}>
+              <span>{label}</span>
+              <strong>{count}</strong>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <details className="executive-stage-risks">
+        <summary>有风险的项目阶段（{attention.at_risk_stage_total}）</summary>
+        {attention.at_risk_stages.length === 0 ? (
+          <p className="muted">暂无受阻、逾期或预计延期的阶段。</p>
+        ) : (
+          <ul className="executive-attention-list">
+            {attention.at_risk_stages.map((stage) => (
+              <li key={stage.id}>
+                <Link
+                  to={
+                    '/projects/' +
+                    encodeURIComponent(stage.project_id) +
+                    '#stage-' +
+                    encodeURIComponent(stage.id)
+                  }
+                >
+                  <div>
+                    <strong>
+                      {stage.project_name} · {stage.name}
+                    </strong>
+                    <span>
+                      {[
+                        stage.project_no,
+                        stage.owner_display_name,
+                        stage.planned_end_on &&
+                          '原计划 ' + stage.planned_end_on,
+                        stage.expected_end_on &&
+                          '预计 ' + stage.expected_end_on,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                    {stage.blocker && (
+                      <span className="executive-stage-blocker">
+                        {stage.blocker}
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={
+                      'executive-attention-status' +
+                      (stage.reason === 'BLOCKED'
+                        ? ' executive-attention-urgent'
+                        : '')
+                    }
+                  >
+                    {stageRiskLabel[stage.reason]}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+    </section>
   );
 }
 

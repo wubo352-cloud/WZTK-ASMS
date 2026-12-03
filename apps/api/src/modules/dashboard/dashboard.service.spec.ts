@@ -15,7 +15,12 @@ describe('Dashboard overview', () => {
   };
   const db = {
     project: { groupBy: jest.fn(), findMany: jest.fn() },
-    issue: { groupBy: jest.fn() },
+    issue: { groupBy: jest.fn(), count: jest.fn() },
+    projectStage: {
+      count: jest.fn(),
+      findMany: jest.fn(),
+      fields: { planned_end_on: '<planned_date_field>' },
+    },
     dailyReport: { groupBy: jest.fn() },
     task: { count: jest.fn() },
     $transaction: jest.fn((queries: Promise<unknown>[]) =>
@@ -35,6 +40,9 @@ describe('Dashboard overview', () => {
     db.issue.groupBy.mockResolvedValue([]);
     db.dailyReport.groupBy.mockResolvedValue([]);
     db.task.count.mockResolvedValue(0);
+    db.issue.count.mockResolvedValue(0);
+    db.projectStage.count.mockResolvedValue(0);
+    db.projectStage.findMany.mockResolvedValue([]);
   });
 
   it.each([
@@ -118,6 +126,74 @@ describe('Dashboard overview', () => {
     expect(db.task.count).toHaveBeenCalledWith(businessFilter);
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Array), {
       isolationLevel: 'RepeatableRead',
+    });
+  });
+
+  it('uses scoped open high-risk issues and active milestone dates for attention', async () => {
+    const now = new Date('2026-12-02T16:00:00.000Z');
+    const projectFilter = scope.buildProjectFilter(manager, 'READ', now);
+    db.issue.count.mockResolvedValue(2);
+    db.issue.groupBy.mockResolvedValue([
+      { status: 'VERIFYING', _count: { _all: 3 } },
+    ]);
+    db.projectStage.count.mockResolvedValue(2);
+    db.projectStage.findMany.mockResolvedValue([
+      {
+        id: 'blocked',
+        name: '联机试运行',
+        status: 'BLOCKED',
+        blocker: '等待复验',
+        planned_end_on: new Date('2026-12-01'),
+        expected_end_on: new Date('2026-12-05'),
+        owner: { display_name: '虚构负责人' },
+        project: { id: 'project', project_no: 'P-1', name: '虚构项目' },
+      },
+      {
+        id: 'forecast',
+        name: '验收',
+        status: 'IN_PROGRESS',
+        planned_end_on: new Date('2026-12-04'),
+        expected_end_on: new Date('2026-12-06'),
+        project: { id: 'project', project_no: 'P-1', name: '虚构项目' },
+      },
+    ]);
+
+    const summary = await dashboard.summary(manager, now);
+
+    expect(db.issue.count).toHaveBeenCalledWith({
+      where: {
+        deleted_at: null,
+        project: projectFilter,
+        status: { not: 'CLOSED' },
+        risk_level: { in: ['HIGH', 'CRITICAL'] },
+        due_on: { lt: new Date('2026-12-03') },
+      },
+    });
+    expect(db.projectStage.count).toHaveBeenCalledWith({
+      where: {
+        deleted_at: null,
+        project: {
+          AND: [
+            projectFilter,
+            { status: { notIn: ['COMPLETED', 'ARCHIVED'] } },
+          ],
+        },
+        status: { notIn: ['DONE', 'CANCELLED'] },
+        OR: [
+          { status: 'BLOCKED' },
+          { planned_end_on: { lt: new Date('2026-12-03') } },
+          { expected_end_on: { gt: db.projectStage.fields.planned_end_on } },
+        ],
+      },
+    });
+    expect(summary.workflow_attention).toMatchObject({
+      overdue_high_risk_issue_total: 2,
+      awaiting_verification_total: 3,
+      at_risk_stage_total: 2,
+      at_risk_stages: [
+        { id: 'blocked', reason: 'BLOCKED', owner_display_name: '虚构负责人' },
+        { id: 'forecast', reason: 'FORECAST_SLIP' },
+      ],
     });
   });
 

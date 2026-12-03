@@ -22,7 +22,9 @@ import type {
   ProjectListResponse,
   ProjectMemberOptionsResponse,
   ProjectMemberResponse,
+  ProjectStageListResponse,
   ProjectStageResponse,
+  UpdateProjectStageRequest,
   UpdateProjectStatusRequest,
 } from '@wztk/contracts';
 
@@ -165,6 +167,40 @@ export class ProjectsController {
   ): Promise<ProjectStageResponse> {
     return {
       data: await this.projects.addStage(request.user!, projectId, body),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Patch(':projectId/stages/:stageId')
+  @RequirePermission(PermissionCodes.PROJECT_MANAGE)
+  async updateStage(
+    @Param('projectId') projectId: string,
+    @Param('stageId') stageId: string,
+    @Body() body: UpdateProjectStageRequest,
+    @Req() request: RequestWithContext,
+  ): Promise<ProjectStageResponse> {
+    return {
+      data: await this.projects.updateStage(
+        request.user!,
+        projectId,
+        stageId,
+        body,
+      ),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Post(':projectId/stages/templates/commissioning')
+  @RequirePermission(PermissionCodes.PROJECT_MANAGE)
+  async addCommissioningStages(
+    @Param('projectId') projectId: string,
+    @Req() request: RequestWithContext,
+  ): Promise<ProjectStageListResponse> {
+    return {
+      data: await this.projects.addCommissioningStages(
+        request.user!,
+        projectId,
+      ),
       meta: { request_id: request.requestId ?? 'missing-request-id' },
     };
   }
