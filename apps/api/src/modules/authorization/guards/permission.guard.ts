@@ -37,7 +37,7 @@ export class PermissionGuard implements CanActivate {
       });
     }
 
-    this.authorization.assertPermission(request.user.role_code, permission);
+    this.authorization.assertPermission(request.user, permission);
     return true;
   }
 }

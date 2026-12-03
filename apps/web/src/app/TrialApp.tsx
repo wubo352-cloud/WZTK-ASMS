@@ -5,6 +5,7 @@ import type {
   IssueStatus,
   IssueSummary,
   IssueTransitionRequest,
+  PermissionCode,
   ProjectDetail,
   ProjectSummary,
   RiskLevel,
@@ -40,10 +41,13 @@ import {
 } from '../shared/api/client';
 import { DailyReportForm } from './DailyReportForm';
 import { DashboardPage } from './DashboardPage';
+import { EngineerReporting } from './EngineerReporting';
 import { FieldFollowupPage, IssueLessonsPage } from './FieldFollowupPages';
 import { IssueAttachments } from './IssueAttachments';
 import { issueCategories } from './issue-labels';
 import { IssueRegister } from './IssueRegister';
+import { PeopleManagement } from './PeopleManagement';
+import { positionLabels } from './personnel-labels';
 import {
   CreateProjectPage,
   ProjectManagement,
@@ -170,6 +174,14 @@ function LoginPage({
   );
 }
 
+function hasPermission(
+  user: UserSummary,
+  permission: PermissionCode,
+  legacy = true,
+) {
+  return user.permission_codes?.includes(permission) ?? legacy;
+}
+
 function AuthenticatedShell({
   user,
   onSignedOut,
@@ -178,15 +190,43 @@ function AuthenticatedShell({
   onSignedOut: () => void;
 }) {
   const navigate = useNavigate();
-  const canViewDashboard = user.role_code !== 'ENGINEER';
-  const homePath = canViewDashboard ? '/dashboard' : '/projects';
-  const canSeeReminders = [
-    'PROJECT_MANAGER',
-    'AFTER_SALES_SUPERVISOR',
-    'ENGINEER',
-  ].includes(user.role_code);
-  const canCreateProject = ['SYSTEM_ADMIN', 'AFTER_SALES_SUPERVISOR'].includes(
-    user.role_code,
+  const canViewDashboard = hasPermission(
+    user,
+    'dashboard.read',
+    user.role_code !== 'ENGINEER',
+  );
+  const canViewProjects = hasPermission(user, 'project.read');
+  const canViewIssues = hasPermission(user, 'issue.read');
+  const canViewReports =
+    hasPermission(user, 'daily-report.read') &&
+    hasPermission(user, 'daily-report.export');
+  const canManagePeople = user.role_code === 'SYSTEM_ADMIN';
+  const canSeeReminders =
+    canViewIssues &&
+    ['PROJECT_MANAGER', 'AFTER_SALES_SUPERVISOR', 'ENGINEER'].includes(
+      user.role_code,
+    );
+  const canCreateProject =
+    user.project_scope !== 'ASSIGNED' &&
+    hasPermission(user, 'project.manage') &&
+    ['SYSTEM_ADMIN', 'AFTER_SALES_SUPERVISOR'].includes(user.role_code);
+  const homePath = canViewDashboard
+    ? '/dashboard'
+    : canViewProjects
+      ? '/projects'
+      : canViewIssues
+        ? '/issues'
+        : canViewReports
+          ? '/engineer-reporting'
+          : canManagePeople
+            ? '/people'
+            : undefined;
+  const defaultPage = homePath ? (
+    <Navigate to={homePath} replace />
+  ) : (
+    <div className="empty-state">
+      该账号暂未开通业务访问，请联系系统管理员。
+    </div>
   );
   async function signOut() {
     try {
@@ -201,7 +241,7 @@ function AuthenticatedShell({
   return (
     <div className="workspace-shell">
       <header className="topbar">
-        <Link to={homePath} className="brand-link">
+        <Link to={homePath ?? '/'} className="brand-link">
           <span>W</span>
           <div>
             <strong>WZTK-ASMS</strong>
@@ -212,7 +252,11 @@ function AuthenticatedShell({
         <div className="user-box">
           <div>
             <strong>{user.display_name}</strong>
-            <small>{roleLabel(user.role_code)}</small>
+            <small>
+              {user.position_code
+                ? positionLabels[user.position_code]
+                : roleLabel(user.role_code)}
+            </small>
           </div>
           <button className="button-secondary" onClick={() => void signOut()}>
             退出
@@ -221,54 +265,93 @@ function AuthenticatedShell({
       </header>
       <nav className="main-nav" aria-label="主导航">
         {canViewDashboard && <NavLink to="/dashboard">首页</NavLink>}
-        <NavLink to="/projects">项目</NavLink>
-        <NavLink to="/issues">问题台账</NavLink>
+        {canViewProjects && <NavLink to="/projects">项目</NavLink>}
+        {canViewIssues && <NavLink to="/issues">问题台账</NavLink>}
         {canSeeReminders && <NavLink to="/follow-up">提醒</NavLink>}
-        <NavLink to="/lessons">复盘与验收</NavLink>
+        {canViewIssues && canViewProjects && (
+          <NavLink to="/lessons">复盘与验收</NavLink>
+        )}
+        {canViewReports && (
+          <NavLink to="/engineer-reporting">日报与 KPI</NavLink>
+        )}
+        {canManagePeople && <NavLink to="/people">人员与权限</NavLink>}
       </nav>
       <main className="workspace-main">
         <Routes>
           <Route
             path="/projects"
-            element={<ProjectsPage canCreateProject={canCreateProject} />}
+            element={
+              canViewProjects ? (
+                <ProjectsPage canCreateProject={canCreateProject} />
+              ) : (
+                defaultPage
+              )
+            }
           />
           <Route
             path="/projects/new"
             element={
-              canCreateProject ? (
+              canViewProjects && canCreateProject ? (
                 <CreateProjectPage />
               ) : (
-                <Navigate to="/projects" replace />
+                defaultPage
               )
             }
           />
           <Route
             path="/projects/:projectId"
-            element={<ProjectPage user={user} />}
+            element={
+              canViewProjects ? <ProjectPage user={user} /> : defaultPage
+            }
           />
-          <Route path="/issues" element={<IssueRegister userId={user.id} />} />
+          <Route
+            path="/issues"
+            element={
+              canViewIssues ? <IssueRegister userId={user.id} /> : defaultPage
+            }
+          />
           <Route
             path="/follow-up"
+            element={canSeeReminders ? <FieldFollowupPage /> : defaultPage}
+          />
+          <Route
+            path="/lessons"
             element={
-              canSeeReminders ? (
-                <FieldFollowupPage />
+              canViewIssues && canViewProjects ? (
+                <IssueLessonsPage />
               ) : (
-                <Navigate to={homePath} replace />
+                defaultPage
               )
             }
           />
-          <Route path="/lessons" element={<IssueLessonsPage />} />
+          <Route
+            path="/engineer-reporting"
+            element={
+              canViewReports ? (
+                <EngineerReporting
+                  canSubmit={
+                    canViewProjects &&
+                    hasPermission(
+                      user,
+                      'daily-report.create',
+                      user.role_code !== 'EXECUTIVE_VIEWER',
+                    )
+                  }
+                />
+              ) : (
+                defaultPage
+              )
+            }
+          />
+          <Route
+            path="/people"
+            element={canManagePeople ? <PeopleManagement /> : defaultPage}
+          />
           <Route
             path="/dashboard"
-            element={
-              canViewDashboard ? (
-                <DashboardPage />
-              ) : (
-                <Navigate to="/projects" replace />
-              )
-            }
+            element={canViewDashboard ? <DashboardPage /> : defaultPage}
           />
-          <Route path="*" element={<Navigate to={homePath} replace />} />
+          <Route path="*" element={defaultPage} />
         </Routes>
       </main>
     </div>
@@ -378,6 +461,8 @@ function ProjectWorkspace({
   const [sourceReport, setSourceReport] = useState<DailyReportSummary>();
   const [error, setError] = useState('');
   const { hash, search } = useLocation();
+  const canReadReports = hasPermission(user, 'daily-report.read');
+  const canReadIssues = hasPermission(user, 'issue.read');
   const targetIssue = new URLSearchParams(search).get('issue');
   const targetId = hash.slice(1) || (targetIssue ? `issue-${targetIssue}` : '');
   const targetLoaded =
@@ -390,8 +475,8 @@ function ProjectWorkspace({
     try {
       const [detail, nextReports, nextIssues] = await Promise.all([
         fetchProject(projectId),
-        fetchReports(projectId),
-        fetchIssues(projectId),
+        canReadReports ? fetchReports(projectId) : [],
+        canReadIssues ? fetchIssues(projectId) : [],
       ]);
       setProject(detail);
       setReports(nextReports);
@@ -419,7 +504,17 @@ function ProjectWorkspace({
       user.role_code,
     ) ||
     (user.role_code === 'PROJECT_MANAGER' && project.manager_id === user.id);
-  const canManage = canWrite && user.role_code !== 'ENGINEER';
+  const canSubmitReport =
+    canWrite && hasPermission(user, 'daily-report.create');
+  const canCreateIssue = canWrite && hasPermission(user, 'issue.create');
+  const canManage =
+    canWrite &&
+    user.role_code !== 'ENGINEER' &&
+    hasPermission(user, 'project.manage');
+  const canManageMembers =
+    canWrite &&
+    user.role_code !== 'ENGINEER' &&
+    hasPermission(user, 'project-member.manage');
   const canManageIssues =
     user.role_code === 'AFTER_SALES_SUPERVISOR' ||
     (user.role_code === 'PROJECT_MANAGER' && project.manager_id === user.id);
@@ -447,16 +542,20 @@ function ProjectWorkspace({
       <section className="summary-strip">
         <Metric label="项目阶段" value={`${project.stages.length}`} />
         <Metric label="参与成员" value={`${project.members.length}`} />
-        <Metric label="日报" value={`${reports.length}`} />
-        <Metric
-          label="未关闭问题"
-          value={`${issues.filter((item) => item.status !== 'CLOSED').length}`}
-        />
+        {canReadReports && <Metric label="日报" value={`${reports.length}`} />}
+        {canReadIssues && (
+          <Metric
+            label="未关闭问题"
+            value={`${issues.filter((item) => item.status !== 'CLOSED').length}`}
+          />
+        )}
       </section>
-      {canManage && (
+      {(canManage || canManageMembers) && (
         <ProjectManagement
           key={project.id}
           project={project}
+          canManageProject={canManage}
+          canManageMembers={canManageMembers}
           onChanged={reload}
         />
       )}
@@ -466,138 +565,156 @@ function ProjectWorkspace({
         onChanged={reload}
       />
       <section className="content-grid">
-        <div className="content-column">
-          <section className="panel">
-            <div className="panel-heading">
-              <div>
-                <p className="eyebrow">日报</p>
-                <h2>现场进展</h2>
+        {(canReadReports || canSubmitReport) && (
+          <div className="content-column">
+            <section className="panel">
+              <div className="panel-heading">
+                <div>
+                  <p className="eyebrow">日报</p>
+                  <h2>现场进展</h2>
+                </div>
               </div>
-            </div>
-            {canWrite && project.stages.length > 0 && (
-              <DailyReportForm
-                key={`${project.id}:${user.id}`}
-                project={project}
-                userId={user.id}
-                lastReport={reports.find(
-                  (report) => report.author_id === user.id,
-                )}
-                issues={issues}
-                onCreated={() => void reload()}
-                onStartIssue={setSourceReport}
-              />
-            )}
-            {canWrite && project.stages.length === 0 && (
-              <p>请先由项目负责人添加阶段。</p>
-            )}
-            <div className="item-list">
-              {reports.map((report) => (
-                <article
-                  className="list-item workflow-target"
-                  id={`report-${report.id}`}
-                  tabIndex={-1}
-                  key={report.id}
-                >
-                  <div className="card-row">
-                    <strong>
-                      {report.report_date} · {workLabel(report.work_type)}
-                    </strong>
-                    {report.progress_percent !== undefined && (
-                      <span>{report.progress_percent}%</span>
-                    )}
-                  </div>
-                  <small>
-                    {[
-                      report.author_display_name,
-                      project.stages.find(
-                        (stage) => stage.id === report.stage_id,
-                      )?.name,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </small>
-                  <p>{report.content}</p>
-                  <small>明日计划：{report.tomorrow_plan}</small>
-                  {!!report.linked_issues?.length && (
-                    <ul className="workflow-links" aria-label="关联问题">
-                      {report.linked_issues.map((issue) => (
-                        <li key={issue.id}>
-                          <Link
-                            to={`?issue=${encodeURIComponent(issue.id)}#issue-${issue.id}`}
-                          >
-                            {issue.issue_no} · {issue.title}
-                          </Link>
-                          {' · '}
-                          {statusLabel(issue.status)}
-                        </li>
-                      ))}
-                    </ul>
+              {canSubmitReport && project.stages.length > 0 && (
+                <DailyReportForm
+                  key={`${project.id}:${user.id}`}
+                  project={project}
+                  userId={user.id}
+                  lastReport={reports.find(
+                    (report) => report.author_id === user.id,
                   )}
-                  {canWrite &&
-                    (report.author_id === user.id ||
-                      user.role_code !== 'ENGINEER') && (
-                      <ReportIssueActions
-                        projectId={project.id}
-                        report={report}
-                        issues={issues}
-                        onUpdated={(updated) =>
-                          setReports((current) =>
-                            current.map((item) =>
-                              item.id === updated.id ? updated : item,
-                            ),
-                          )
-                        }
-                        onStartIssue={() => setSourceReport(report)}
-                      />
-                    )}
-                </article>
-              ))}
-            </div>
-          </section>
-        </div>
-        <div className="content-column">
-          <section className="panel">
-            <div className="panel-heading">
-              <div>
-                <p className="eyebrow">问题</p>
-                <h2>闭环跟踪</h2>
-              </div>
-              <Link to={`/issues?project=${encodeURIComponent(project.id)}`}>
-                查看本项目台账
-              </Link>
-            </div>
-            {canWrite && (
-              <IssueForm
-                key={sourceReport?.id ?? 'new'}
-                project={project}
-                owners={owners}
-                report={sourceReport}
-                onCancelSource={() => setSourceReport(undefined)}
-                onCreated={() => {
-                  setSourceReport(undefined);
-                  void reload();
-                }}
-              />
-            )}
-            <div className="item-list">
-              {issues.map((issue) => (
-                <IssueItem
-                  key={issue.id}
-                  projectId={project.id}
-                  issue={issue}
-                  user={user}
-                  canWrite={canWrite}
-                  canManage={canManageIssues}
-                  owners={owners}
-                  reports={reports.filter((report) =>
-                    report.linked_issues?.some(({ id }) => id === issue.id),
-                  )}
-                  onChanged={() => void reload()}
+                  issues={issues}
+                  onCreated={() => void reload()}
+                  onStartIssue={canCreateIssue ? setSourceReport : undefined}
                 />
-              ))}
-            </div>
-          </section>
-        </div>
+              )}
+              {canSubmitReport && project.stages.length === 0 && (
+                <p>请先由项目负责人添加阶段。</p>
+              )}
+              <div className="item-list">
+                {reports.map((report) => (
+                  <article
+                    className="list-item workflow-target"
+                    id={`report-${report.id}`}
+                    tabIndex={-1}
+                    key={report.id}
+                  >
+                    <div className="card-row">
+                      <strong>
+                        {report.report_date} · {workLabel(report.work_type)}
+                      </strong>
+                      {report.progress_percent !== undefined && (
+                        <span>{report.progress_percent}%</span>
+                      )}
+                    </div>
+                    <small>
+                      {[
+                        report.author_display_name,
+                        project.stages.find(
+                          (stage) => stage.id === report.stage_id,
+                        )?.name,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </small>
+                    <p>{report.content}</p>
+                    <small>明日计划：{report.tomorrow_plan}</small>
+                    {!!report.linked_issues?.length && (
+                      <ul className="workflow-links" aria-label="关联问题">
+                        {report.linked_issues.map((issue) => (
+                          <li key={issue.id}>
+                            <Link
+                              to={`?issue=${encodeURIComponent(issue.id)}#issue-${issue.id}`}
+                            >
+                              {issue.issue_no} · {issue.title}
+                            </Link>
+                            {' · '}
+                            {statusLabel(issue.status)}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {canSubmitReport &&
+                      canReadIssues &&
+                      (report.author_id === user.id ||
+                        user.role_code !== 'ENGINEER') && (
+                        <ReportIssueActions
+                          projectId={project.id}
+                          report={report}
+                          issues={issues}
+                          onUpdated={(updated) =>
+                            setReports((current) =>
+                              current.map((item) =>
+                                item.id === updated.id ? updated : item,
+                              ),
+                            )
+                          }
+                          onStartIssue={
+                            canCreateIssue
+                              ? () => setSourceReport(report)
+                              : undefined
+                          }
+                        />
+                      )}
+                  </article>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
+        {(canReadIssues || canCreateIssue) && (
+          <div className="content-column">
+            <section className="panel">
+              <div className="panel-heading">
+                <div>
+                  <p className="eyebrow">问题</p>
+                  <h2>闭环跟踪</h2>
+                </div>
+                {canReadIssues && (
+                  <Link
+                    to={`/issues?project=${encodeURIComponent(project.id)}`}
+                  >
+                    查看本项目台账
+                  </Link>
+                )}
+              </div>
+              {canCreateIssue && (
+                <IssueForm
+                  key={sourceReport?.id ?? 'new'}
+                  project={project}
+                  owners={owners}
+                  report={sourceReport}
+                  onCancelSource={() => setSourceReport(undefined)}
+                  onCreated={() => {
+                    setSourceReport(undefined);
+                    void reload();
+                  }}
+                />
+              )}
+              <div className="item-list">
+                {issues.map((issue) => (
+                  <IssueItem
+                    key={issue.id}
+                    projectId={project.id}
+                    issue={issue}
+                    user={user}
+                    canWrite={
+                      canWrite && hasPermission(user, 'issue.transition')
+                    }
+                    canManage={
+                      canManageIssues && hasPermission(user, 'issue.transition')
+                    }
+                    canUpload={canCreateIssue}
+                    owners={owners}
+                    reports={reports.filter((report) =>
+                      report.linked_issues?.some(({ id }) => id === issue.id),
+                    )}
+                    onChanged={() => void reload()}
+                  />
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
       </section>
     </>
   );
@@ -631,7 +748,7 @@ function ReportIssueActions({
   report: DailyReportSummary;
   issues: readonly IssueSummary[];
   onUpdated: (report: DailyReportSummary) => void;
-  onStartIssue: () => void;
+  onStartIssue?: (() => void) | undefined;
 }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -691,13 +808,15 @@ function ReportIssueActions({
           {error}
         </p>
       )}
-      <button
-        type="button"
-        className="button-secondary button-small"
-        onClick={onStartIssue}
-      >
-        从这份日报新建问题
-      </button>
+      {onStartIssue && (
+        <button
+          type="button"
+          className="button-secondary button-small"
+          onClick={onStartIssue}
+        >
+          从这份日报新建问题
+        </button>
+      )}
     </details>
   );
 }
@@ -901,6 +1020,7 @@ function IssueItem({
   user,
   canWrite,
   canManage,
+  canUpload,
   owners,
   reports,
   onChanged,
@@ -910,6 +1030,7 @@ function IssueItem({
   user: UserSummary;
   canWrite: boolean;
   canManage: boolean;
+  canUpload: boolean;
   owners: ReturnType<typeof eligibleIssueOwners>;
   reports: readonly DailyReportSummary[];
   onChanged: () => void;
@@ -918,7 +1039,11 @@ function IssueItem({
   const [submitting, setSubmitting] = useState(false);
   const [action, setAction] = useState<'advance' | 'reject' | 'assign'>();
   const isClosed = issue.status === 'CLOSED';
-  const canReopen = isClosed && user.role_code === 'AFTER_SALES_SUPERVISOR';
+  const canReopen =
+    isClosed &&
+    canWrite &&
+    user.role_code === 'AFTER_SALES_SUPERVISOR' &&
+    hasPermission(user, 'issue.reopen');
   const next = canReopen ? 'OPEN' : nextStatus(issue.status);
   const canRecordHandling = next === 'RESOLVING' || next === 'VERIFYING';
   const needsForm = next === 'CLOSED' || canReopen || canRecordHandling;
@@ -927,7 +1052,9 @@ function IssueItem({
     issue.status === 'ANALYZING' &&
     (!owner || !issue.due_on || !issue.next_step);
   const canAdvance =
-    canWrite && !assignmentNeeded && (next !== 'CLOSED' || canManage);
+    canWrite &&
+    !assignmentNeeded &&
+    (next !== 'CLOSED' || (canManage && hasPermission(user, 'issue.close')));
 
   async function changeIssue(operation: () => Promise<IssueSummary>) {
     setSubmitting(true);
@@ -1236,7 +1363,7 @@ function IssueItem({
       <IssueAttachments
         projectId={projectId}
         issueId={issue.id}
-        canUpload={canWrite}
+        canUpload={canUpload}
       />
     </article>
   );

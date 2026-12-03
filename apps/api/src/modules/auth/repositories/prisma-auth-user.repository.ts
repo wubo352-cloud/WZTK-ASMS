@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import type { RoleCode, UserStatus } from '@wztk/contracts';
+import type { Prisma } from '@prisma/client';
+import type { RoleCode } from '@wztk/contracts';
 
 import { DatabaseService } from '../../../infrastructure/database/database.service';
+import { ROLE_PERMISSION_CODES } from '../../authorization/authorization.constants';
 import type {
   AuthSessionRecord,
   AuthUserRecord,
@@ -15,8 +17,14 @@ const userSelect = {
   login_name: true,
   display_name: true,
   password_hash: true,
+  credential_version: true,
   status: true,
   deleted_at: true,
+  position_code: true,
+  department_code: true,
+  report_scope: true,
+  project_scope: true,
+  permission_codes: true,
   role: {
     select: {
       code: true,
@@ -24,18 +32,9 @@ const userSelect = {
   },
 } as const;
 
-interface PrismaAuthUserSelected {
-  readonly id: string;
-  readonly employee_no: string;
-  readonly login_name: string;
-  readonly display_name: string;
-  readonly password_hash: string;
-  readonly status: string;
-  readonly deleted_at: Date | null;
-  readonly role: {
-    readonly code: string;
-  };
-}
+type PrismaAuthUserSelected = Prisma.UserGetPayload<{
+  select: typeof userSelect;
+}>;
 
 @Injectable()
 export class PrismaAuthUserRepository implements AuthUserRepository {
@@ -115,7 +114,11 @@ export class PrismaAuthUserRepository implements AuthUserRepository {
           user_id: successor.userId,
           revoked_at: null,
           expires_at: { gt: rotatedAt },
-          user: { status: 'ACTIVE', deleted_at: null },
+          user: {
+            status: 'ACTIVE',
+            deleted_at: null,
+            credential_version: successor.credentialVersion ?? 1,
+          },
         },
         data: { revoked_at: rotatedAt },
       });
@@ -136,17 +139,31 @@ export class PrismaAuthUserRepository implements AuthUserRepository {
   }
 
   private toUserRecord(user: PrismaAuthUserSelected): AuthUserRecord {
+    const role = user.role.code as RoleCode;
     return {
       id: user.id,
       employee_no: user.employee_no,
       login_name: user.login_name,
       display_name: user.display_name,
       password_hash: user.password_hash,
-      status: user.status as UserStatus,
+      credential_version: user.credential_version,
+      status: user.status,
       deleted_at: user.deleted_at,
-      role: {
-        code: user.role.code as RoleCode,
-      },
+      role: { code: role },
+      ...(user.position_code !== null && {
+        position_code: user.position_code,
+        department_code: user.department_code,
+        report_scope: user.report_scope,
+        project_scope: user.project_scope,
+      }),
+      ...(user.permission_codes !== null &&
+        role !== 'SYSTEM_ADMIN' && {
+          permission_codes: ROLE_PERMISSION_CODES[role].filter(
+            (permission) =>
+              Array.isArray(user.permission_codes) &&
+              user.permission_codes.includes(permission),
+          ),
+        }),
     };
   }
 
@@ -154,6 +171,7 @@ export class PrismaAuthUserRepository implements AuthUserRepository {
     readonly id: string;
     readonly user_id: string;
     readonly refresh_token_hash: string;
+    readonly session_version: number;
     readonly expires_at: Date;
     readonly revoked_at: Date | null;
     readonly user: PrismaAuthUserSelected;
@@ -162,6 +180,7 @@ export class PrismaAuthUserRepository implements AuthUserRepository {
       id: session.id,
       user_id: session.user_id,
       refresh_token_hash: session.refresh_token_hash,
+      credential_version: session.session_version,
       expires_at: session.expires_at,
       revoked_at: session.revoked_at,
       user: this.toUserRecord(session.user),
@@ -173,6 +192,7 @@ function sessionData(input: CreateSessionInput) {
   return {
     user_id: input.userId,
     refresh_token_hash: input.refreshTokenHash,
+    session_version: input.credentialVersion ?? 1,
     expires_at: input.expiresAt,
     user_agent: input.userAgent,
     ip_hash: input.ipHash,

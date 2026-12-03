@@ -790,11 +790,12 @@ function activeUsersWithRoles(
 function assertCanCreateProject(user: UserSummary): void {
   if (
     user.role_code !== 'SYSTEM_ADMIN' &&
-    user.role_code !== 'AFTER_SALES_SUPERVISOR'
+    (user.role_code !== 'AFTER_SALES_SUPERVISOR' ||
+      user.project_scope === 'ASSIGNED')
   ) {
     throw new ForbiddenException({
       code: 'FORBIDDEN',
-      message: '仅系统管理员或售后主管可新建客户和项目',
+      message: '需要公司范围的项目管理权限才能新建客户和项目',
     });
   }
 }

@@ -32,7 +32,7 @@ const WORK_TYPES: readonly ReportWorkType[] = [
 ];
 const MAX_ISSUES_PER_REPORT_SUBMISSION = 50;
 
-const reportInclude = {
+export const reportInclude = {
   author: { select: { display_name: true } },
   issue_links: {
     where: { issue: { deleted_at: null } },
@@ -72,7 +72,7 @@ export class DailyReportsService {
       orderBy: [{ report_date: 'desc' }, { submitted_at: 'desc' }],
       include: reportInclude,
     });
-    return reports.map(toSummary);
+    return reports.map(toDailyReportSummary);
   }
 
   async create(
@@ -130,7 +130,7 @@ export class DailyReportsService {
           },
           include: reportInclude,
         });
-        return toSummary(created);
+        return toDailyReportSummary(created);
       });
     } catch (error) {
       if (
@@ -187,14 +187,14 @@ export class DailyReportsService {
           skipDuplicates: true,
         });
         if (linked.count === 0) {
-          return toSummary(
+          return toDailyReportSummary(
             await transaction.dailyReport.findUniqueOrThrow({
               where: { id: reportId, project_id: projectId, deleted_at: null },
               include: reportInclude,
             }),
           );
         }
-        return toSummary(
+        return toDailyReportSummary(
           await transaction.dailyReport.update({
             where: { id: reportId, project_id: projectId, deleted_at: null },
             data: {
@@ -320,10 +320,12 @@ function reuseExisting(
       message: 'client_request_id 已被使用',
     });
   }
-  return toSummary(report);
+  return toDailyReportSummary(report);
 }
 
-function toSummary(report: ReportWithLinks): DailyReportSummary {
+export function toDailyReportSummary(
+  report: ReportWithLinks,
+): DailyReportSummary {
   return {
     id: report.id,
     project_id: report.project_id,

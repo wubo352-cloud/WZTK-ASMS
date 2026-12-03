@@ -9,7 +9,7 @@ import type {
 } from './project-data-scope.types';
 import type { ProjectScopeRepository } from './repositories/project-scope.repository';
 
-type ProjectScopeUser = Pick<UserSummary, 'id' | 'role_code'>;
+type ProjectScopeUser = Pick<UserSummary, 'id' | 'role_code' | 'project_scope'>;
 
 const SHANGHAI_UTC_OFFSET_MILLISECONDS = 8 * 60 * 60 * 1000;
 
@@ -33,7 +33,12 @@ export class ProjectDataScopeService {
     }
 
     if (this.hasGlobalScope(user.role_code, mode)) {
-      return true;
+      return (
+        user.project_scope !== 'ASSIGNED' ||
+        user.role_code === 'SYSTEM_ADMIN' ||
+        project.manager_id === user.id ||
+        this.isActiveMembership(project.membership, asOf)
+      );
     }
 
     if (user.role_code === 'PROJECT_MANAGER') {
@@ -86,6 +91,12 @@ export class ProjectDataScopeService {
     asOf = new Date(),
   ): ProjectScopeFilter {
     if (this.hasGlobalScope(user.role_code, mode)) {
+      if (
+        user.project_scope === 'ASSIGNED' &&
+        user.role_code !== 'SYSTEM_ADMIN'
+      ) {
+        return this.assignedFilter(user.id, asOf);
+      }
       return { deleted_at: null };
     }
 
@@ -97,17 +108,7 @@ export class ProjectDataScopeService {
         };
       }
 
-      return {
-        deleted_at: null,
-        OR: [
-          { manager_id: user.id },
-          {
-            members: {
-              some: this.activeMembershipFilter(user.id, asOf),
-            },
-          },
-        ],
-      };
+      return this.assignedFilter(user.id, asOf);
     }
 
     if (user.role_code === 'ENGINEER' && mode === 'READ') {
@@ -131,6 +132,16 @@ export class ProjectDataScopeService {
     }
 
     return role === 'EXECUTIVE_VIEWER' && mode === 'READ';
+  }
+
+  private assignedFilter(userId: string, asOf: Date): ProjectScopeFilter {
+    return {
+      deleted_at: null,
+      OR: [
+        { manager_id: userId },
+        { members: { some: this.activeMembershipFilter(userId, asOf) } },
+      ],
+    };
   }
 
   private isActiveMembership(

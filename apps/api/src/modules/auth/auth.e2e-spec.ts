@@ -89,7 +89,8 @@ class InMemoryAuthUserRepository implements AuthUserRepository {
       current.expires_at <= rotatedAt ||
       !user ||
       user.deleted_at ||
-      user.status !== 'ACTIVE'
+      user.status !== 'ACTIVE' ||
+      (user.credential_version ?? 1) !== (successor.credentialVersion ?? 1)
     ) {
       return false;
     }
@@ -147,6 +148,7 @@ class InMemoryAuthUserRepository implements AuthUserRepository {
       id: `session-${++this.sessionSequence}`,
       user_id: input.userId,
       refresh_token_hash: input.refreshTokenHash,
+      credential_version: input.credentialVersion ?? 1,
       expires_at: input.expiresAt,
       revoked_at: null,
       user,
@@ -386,6 +388,41 @@ describe('Auth runtime endpoints', () => {
     expect(repository.sessions.size).toBe(1);
     expect(repository.activeSessionCount()).toBe(1);
     expect(repository.sessions.get(firstSession.id)?.revoked_at).toBeNull();
+  });
+
+  it('invalidates both previous token types after credentials change and accepts fresh ones', async () => {
+    const credentials = {
+      login_name: 'eng.wang',
+      password: 'CorrectHorseBattery1!',
+    };
+    const login = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send(credentials)
+      .expect(200);
+    const user = repository.users.get('user-active')!;
+    repository.users.set(user.id, { ...user, credential_version: 2 });
+
+    await request(app.getHttpServer())
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${login.body.data.access_token}`)
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', login.headers['set-cookie'][0] as string)
+      .expect(401);
+
+    const fresh = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send(credentials)
+      .expect(200);
+    await request(app.getHttpServer())
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${fresh.body.data.access_token}`)
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', fresh.headers['set-cookie'][0] as string)
+      .expect(200);
   });
 
   it('revokes a session on logout and clears the refresh cookie', async () => {

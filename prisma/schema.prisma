@@ -20,6 +20,40 @@ enum UserStatus {
   LOCKED
 }
 
+enum PersonnelPositionCode {
+  GENERAL_MANAGER
+  PROJECT_DIRECTOR
+  R_AND_D_DIRECTOR
+  AFTER_SALES_DIRECTOR
+  PLC_SUPERVISOR
+  PC_SUPERVISOR
+  AFTER_SALES_SUPERVISOR
+  PC_ENGINEER
+  PLC_ENGINEER
+  AFTER_SALES_ENGINEER
+}
+
+enum PersonnelDepartmentCode {
+  EXECUTIVE
+  PROJECT
+  R_AND_D
+  PC
+  PLC
+  AFTER_SALES
+}
+
+enum PersonnelReportScope {
+  SELF
+  PROJECTS
+  DEPARTMENT
+  COMPANY
+}
+
+enum PersonnelProjectScope {
+  ROLE_DEFAULT
+  ASSIGNED
+}
+
 enum ProjectStatus {
   NORMAL
   RISK
@@ -151,38 +185,45 @@ model RolePermission {
 }
 
 model User {
-  id                   String              @id @default(uuid()) @db.Char(36)
-  role_id              String              @db.Char(36)
-  employee_no          String              @unique @db.VarChar(40)
-  login_name           String              @unique @db.VarChar(80)
-  display_name         String              @db.VarChar(80)
-  phone                String?             @db.VarChar(40)
-  email                String?             @db.VarChar(120)
-  password_hash        String              @db.VarChar(255)
-  status               UserStatus          @default(ACTIVE)
-  last_login_at        DateTime?           @db.DateTime(3)
-  created_at           DateTime            @default(now()) @db.DateTime(3)
-  updated_at           DateTime            @updatedAt @db.DateTime(3)
-  deleted_at           DateTime?           @db.DateTime(3)
-  created_by           String?             @db.Char(36)
-  updated_by           String?             @db.Char(36)
-  version              Int                 @default(1)
-  role                 Role                @relation(fields: [role_id], references: [id])
+  id                   String                   @id @default(uuid()) @db.Char(36)
+  role_id              String                   @db.Char(36)
+  employee_no          String                   @unique @db.VarChar(40)
+  login_name           String                   @unique @db.VarChar(80)
+  display_name         String                   @db.VarChar(80)
+  phone                String?                  @db.VarChar(40)
+  email                String?                  @db.VarChar(120)
+  password_hash        String                   @db.VarChar(255)
+  status               UserStatus               @default(ACTIVE)
+  position_code        PersonnelPositionCode?
+  department_code      PersonnelDepartmentCode?
+  report_scope         PersonnelReportScope?
+  project_scope        PersonnelProjectScope?
+  permission_codes     Json?
+  credential_version   Int                      @default(1)
+  last_login_at        DateTime?                @db.DateTime(3)
+  created_at           DateTime                 @default(now()) @db.DateTime(3)
+  updated_at           DateTime                 @updatedAt @db.DateTime(3)
+  deleted_at           DateTime?                @db.DateTime(3)
+  created_by           String?                  @db.Char(36)
+  updated_by           String?                  @db.Char(36)
+  version              Int                      @default(1)
+  role                 Role                     @relation(fields: [role_id], references: [id])
   sessions             UserSession[]
   managed_projects     Project[]
   project_memberships  ProjectMember[]
   assigned_tasks       Task[]
   daily_reports        DailyReport[]
-  created_issues       Issue[]             @relation("IssueCreator")
-  owned_issues         Issue[]             @relation("IssueOwner")
+  created_issues       Issue[]                  @relation("IssueCreator")
+  owned_issues         Issue[]                  @relation("IssueOwner")
   issue_logs           IssueLog[]
   attachments          Attachment[]
   operation_logs       OperationLog[]
-  owned_project_stages ProjectStage[]      @relation("ProjectStageOwner")
+  owned_project_stages ProjectStage[]           @relation("ProjectStageOwner")
   issue_reminder_reads IssueReminderRead[]
 
   @@index([role_id])
   @@index([status, deleted_at])
+  @@index([department_code, position_code])
   @@map("users")
 }
 

@@ -1,3 +1,12 @@
+import type {
+  PersonnelDepartmentCode,
+  PersonnelPositionCode,
+  PersonnelProjectScope,
+  PersonnelReportScope,
+} from './personnel';
+
+export * from './personnel';
+
 export interface HealthResponse {
   readonly status: 'ok';
   readonly service: 'wztk-asms-api';
@@ -20,6 +29,7 @@ export type PermissionCode =
   | 'project-member.manage'
   | 'daily-report.read'
   | 'daily-report.create'
+  | 'daily-report.export'
   | 'daily-report.manage'
   | 'issue.read'
   | 'issue.create'
@@ -106,6 +116,11 @@ export interface UserSummary {
   readonly display_name: string;
   readonly role_code: RoleCode;
   readonly status: UserStatus;
+  readonly position_code?: PersonnelPositionCode | null;
+  readonly department_code?: PersonnelDepartmentCode | null;
+  readonly project_scope?: PersonnelProjectScope | null;
+  readonly report_scope?: PersonnelReportScope | null;
+  readonly permission_codes?: readonly PermissionCode[];
 }
 
 export interface LoginRequest {
@@ -573,3 +588,5 @@ export interface DashboardSummary {
 }
 
 export type DashboardResponse = ApiSuccess<DashboardSummary>;
+
+export type * from './engineer-reporting';

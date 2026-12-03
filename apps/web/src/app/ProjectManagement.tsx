@@ -213,9 +213,13 @@ const riskLevels: Readonly<Record<RiskLevel, string>> = {
 
 export function ProjectManagement({
   project,
+  canManageProject = true,
+  canManageMembers = true,
   onChanged,
 }: {
   project: ProjectDetail;
+  canManageProject?: boolean;
+  canManageMembers?: boolean;
   onChanged: () => Promise<void>;
 }) {
   const [engineers, setEngineers] = useState<readonly ProjectUserOption[]>();
@@ -312,7 +316,8 @@ export function ProjectManagement({
     <details
       className="panel project-management"
       onToggle={(event) => {
-        if (event.currentTarget.open && !engineers) void loadEngineers();
+        if (event.currentTarget.open && canManageMembers && !engineers)
+          void loadEngineers();
       }}
     >
       <summary>项目设置和成员</summary>
@@ -323,188 +328,192 @@ export function ProjectManagement({
       )}
       {notice && <p role="status">{notice}</p>}
       <div className="project-management-grid">
-        <form
-          key={project.version}
-          className="stack-form"
-          onSubmit={(event) =>
-            void save(
-              event,
-              (fields) =>
-                updateProjectStatus(project.id, {
-                  version: project.version,
-                  status: String(fields.get('status')) as ProjectStatus,
-                  risk_level: String(fields.get('risk_level')) as RiskLevel,
-                }),
-              '项目状态已更新。',
-            )
-          }
-        >
-          <label>
-            项目状态
-            <select name="status" defaultValue={project.status}>
-              {Object.entries(projectStatuses).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            项目风险
-            <select name="risk_level" defaultValue={project.risk_level}>
-              {Object.entries(riskLevels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button disabled={saving}>保存项目状态</button>
-        </form>
-        <div>
-          <p>
-            <strong>成员</strong>
-          </p>
-          <ul className="project-settings-list">
-            {project.members.map((member) => (
-              <li key={member.user_id}>
-                <span>{member.display_name}</span>
-                {member.account_status === 'DISABLED' && (
-                  <small className="project-member-status">登录未启用</small>
-                )}
-                {member.member_role === 'ENGINEER' && (
-                  <button
-                    type="button"
-                    className="button-secondary button-small"
-                    disabled={saving}
-                    onClick={() => setRemoveCandidate(member)}
-                    aria-label={`移除 ${member.display_name}`}
-                  >
-                    移除
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          {removeCandidate && (
-            <div role="group" aria-label="确认移除项目成员">
-              <p>
-                移除 {removeCandidate.display_name}{' '}
-                的访问权限，保留已有业务记录。
-              </p>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void removeMember()}
-              >
-                确认移除
-              </button>
-              <button
-                type="button"
-                className="button-secondary"
-                disabled={saving}
-                onClick={() => setRemoveCandidate(undefined)}
-              >
-                取消
-              </button>
-            </div>
-          )}
-          {optionError && (
-            <div>
-              <p className="form-error" role="alert">
-                {optionError}
-              </p>
-              <button
-                type="button"
-                className="button-secondary button-small"
-                onClick={() => void loadEngineers()}
-                disabled={saving}
-              >
-                重试读取名单
-              </button>
-            </div>
-          )}
-          {!engineers && !optionError && (
-            <p role="status">正在读取工程师名单…</p>
-          )}
+        {canManageProject && (
           <form
+            key={project.version}
             className="stack-form"
-            onSubmit={(event) => {
-              if (
-                !engineers ||
-                !typedName ||
-                hasSameMemberName ||
-                hasSameAccountName ||
-                saving
-              ) {
-                event.preventDefault();
-                return;
-              }
+            onSubmit={(event) =>
               void save(
                 event,
-                async () => {
-                  await addProjectMemberByName(project.id, {
-                    display_name: typedName,
-                  });
-                  setMemberName('');
-                },
-                `已录入 ${typedName}。该成员暂不能登录。`,
-              );
-            }}
+                (fields) =>
+                  updateProjectStatus(project.id, {
+                    version: project.version,
+                    status: String(fields.get('status')) as ProjectStatus,
+                    risk_level: String(fields.get('risk_level')) as RiskLevel,
+                  }),
+                '项目状态已更新。',
+              )
+            }
           >
             <label>
-              成员姓名
-              <input
-                type="search"
-                value={memberName}
-                maxLength={80}
-                autoComplete="off"
-                onChange={(event) => setMemberName(event.target.value)}
-                placeholder="输入姓名，查找或录入成员"
-                disabled={saving}
-              />
+              项目状态
+              <select name="status" defaultValue={project.status}>
+                {Object.entries(projectStatuses).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </label>
-            {hasSameMemberName && <small>本项目已有同名成员。</small>}
-            {matchingEngineers.length > 0 && (
-              <ul
-                className="project-settings-list project-member-matches"
-                aria-label="匹配的工程师账号"
-              >
-                {matchingEngineers.slice(0, 8).map((person) => (
-                  <li key={person.id}>
-                    <span>
-                      {person.display_name}
-                      {person.employee_no && ` · ${person.employee_no}`}
-                    </span>
+            <label>
+              项目风险
+              <select name="risk_level" defaultValue={project.risk_level}>
+                {Object.entries(riskLevels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button disabled={saving}>保存项目状态</button>
+          </form>
+        )}
+        {canManageMembers && (
+          <div>
+            <p>
+              <strong>成员</strong>
+            </p>
+            <ul className="project-settings-list">
+              {project.members.map((member) => (
+                <li key={member.user_id}>
+                  <span>{member.display_name}</span>
+                  {member.account_status === 'DISABLED' && (
+                    <small className="project-member-status">登录未启用</small>
+                  )}
+                  {member.member_role === 'ENGINEER' && (
                     <button
                       type="button"
                       className="button-secondary button-small"
                       disabled={saving}
-                      onClick={() => void addExistingEngineer(person)}
-                      aria-label={`添加已有账号 ${person.display_name}${person.employee_no ? ` ${person.employee_no}` : ''}`}
+                      onClick={() => setRemoveCandidate(member)}
+                      aria-label={`移除 ${member.display_name}`}
                     >
-                      添加已有账号
+                      移除
                     </button>
-                  </li>
-                ))}
-              </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {removeCandidate && (
+              <div role="group" aria-label="确认移除项目成员">
+                <p>
+                  移除 {removeCandidate.display_name}{' '}
+                  的访问权限，保留已有业务记录。
+                </p>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void removeMember()}
+                >
+                  确认移除
+                </button>
+                <button
+                  type="button"
+                  className="button-secondary"
+                  disabled={saving}
+                  onClick={() => setRemoveCandidate(undefined)}
+                >
+                  取消
+                </button>
+              </div>
             )}
-            {matchingEngineers.length > 8 && (
-              <small>请输入完整姓名以缩小结果范围。</small>
+            {optionError && (
+              <div>
+                <p className="form-error" role="alert">
+                  {optionError}
+                </p>
+                <button
+                  type="button"
+                  className="button-secondary button-small"
+                  onClick={() => void loadEngineers()}
+                  disabled={saving}
+                >
+                  重试读取名单
+                </button>
+              </div>
             )}
-            {!!engineers &&
-              !!typedName &&
-              !hasSameMemberName &&
-              !hasSameAccountName && (
-                <>
-                  <small>
-                    直接录入姓名只添加到项目名册。需要填日报的成员请选择已有账号。
-                  </small>
-                  <button disabled={saving}>按姓名录入</button>
-                </>
+            {!engineers && !optionError && (
+              <p role="status">正在读取工程师名单…</p>
+            )}
+            <form
+              className="stack-form"
+              onSubmit={(event) => {
+                if (
+                  !engineers ||
+                  !typedName ||
+                  hasSameMemberName ||
+                  hasSameAccountName ||
+                  saving
+                ) {
+                  event.preventDefault();
+                  return;
+                }
+                void save(
+                  event,
+                  async () => {
+                    await addProjectMemberByName(project.id, {
+                      display_name: typedName,
+                    });
+                    setMemberName('');
+                  },
+                  `已录入 ${typedName}。该成员暂不能登录。`,
+                );
+              }}
+            >
+              <label>
+                成员姓名
+                <input
+                  type="search"
+                  value={memberName}
+                  maxLength={80}
+                  autoComplete="off"
+                  onChange={(event) => setMemberName(event.target.value)}
+                  placeholder="输入姓名，查找或录入成员"
+                  disabled={saving}
+                />
+              </label>
+              {hasSameMemberName && <small>本项目已有同名成员。</small>}
+              {matchingEngineers.length > 0 && (
+                <ul
+                  className="project-settings-list project-member-matches"
+                  aria-label="匹配的工程师账号"
+                >
+                  {matchingEngineers.slice(0, 8).map((person) => (
+                    <li key={person.id}>
+                      <span>
+                        {person.display_name}
+                        {person.employee_no && ` · ${person.employee_no}`}
+                      </span>
+                      <button
+                        type="button"
+                        className="button-secondary button-small"
+                        disabled={saving}
+                        onClick={() => void addExistingEngineer(person)}
+                        aria-label={`添加已有账号 ${person.display_name}${person.employee_no ? ` ${person.employee_no}` : ''}`}
+                      >
+                        添加已有账号
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               )}
-          </form>
-        </div>
+              {matchingEngineers.length > 8 && (
+                <small>请输入完整姓名以缩小结果范围。</small>
+              )}
+              {!!engineers &&
+                !!typedName &&
+                !hasSameMemberName &&
+                !hasSameAccountName && (
+                  <>
+                    <small>
+                      直接录入姓名只添加到项目名册。需要填日报的成员请选择已有账号。
+                    </small>
+                    <button disabled={saving}>按姓名录入</button>
+                  </>
+                )}
+            </form>
+          </div>
+        )}
       </div>
     </details>
   );

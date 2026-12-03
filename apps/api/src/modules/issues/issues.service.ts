@@ -433,10 +433,7 @@ export class IssuesService {
       invalid('body', '必须提供流转内容');
     }
     await this.projectScope.assertProjectBusinessWrite(user, projectId);
-    this.authorization.assertPermission(
-      user.role_code,
-      PermissionCodes.ISSUE_TRANSITION,
-    );
+    this.authorization.assertPermission(user, PermissionCodes.ISSUE_TRANSITION);
     const toStatus = enumValue(body.to_status, 'to_status', ISSUE_STATUSES);
     assertVersion(body.version);
 
@@ -465,10 +462,7 @@ export class IssuesService {
 
       const verifying = issue.status === 'VERIFYING';
       if (verifying) {
-        this.authorization.assertPermission(
-          user.role_code,
-          PermissionCodes.ISSUE_CLOSE,
-        );
+        this.authorization.assertPermission(user, PermissionCodes.ISSUE_CLOSE);
       }
       const verificationResult = verifying
         ? requiredText(body.verification_result, 'verification_result', 10000)
@@ -476,10 +470,7 @@ export class IssuesService {
 
       let auditComment = optionalText(body.comment, 'comment', 1000);
       if (issue.status === 'CLOSED') {
-        this.authorization.assertPermission(
-          user.role_code,
-          PermissionCodes.ISSUE_REOPEN,
-        );
+        this.authorization.assertPermission(user, PermissionCodes.ISSUE_REOPEN);
         auditComment = requiredText(body.reopen_reason, 'reopen_reason', 1000);
       } else if (verifying) {
         auditComment = verificationResult;
