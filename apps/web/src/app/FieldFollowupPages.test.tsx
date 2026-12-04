@@ -3,10 +3,16 @@ import type {
   IssueReminder,
   MilestoneAcceptance,
 } from '@wztk/contracts';
-import { render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FieldFollowupPage, IssueLessonsPage } from './FieldFollowupPages';
 
@@ -58,6 +64,8 @@ const milestone: MilestoneAcceptance = {
 const meta = { request_id: 'request', page: 1, page_size: 20, total: 1 };
 
 describe('field follow-up pages', () => {
+  afterEach(cleanup);
+
   beforeEach(() => {
     vi.resetAllMocks();
     api.fetchIssueReminders.mockResolvedValue([reminder]);
@@ -90,6 +98,77 @@ describe('field follow-up pages', () => {
     await user.click(screen.getByRole('checkbox', { name: '仅看未读' }));
     expect(screen.getByText('已读', { exact: true })).toBeVisible();
     expect(screen.getByRole('link', { name: reminder.title })).toBeVisible();
+  });
+
+  it('opens a personal assignment directly without opening the parent project', async () => {
+    const user = userEvent.setup();
+    const onAssignmentRead = vi.fn();
+    const title = '跨部门设备报警';
+    api.fetchIssueReminders.mockResolvedValue([
+      { ...reminder, title, kind: 'ASSIGNED', personal: true },
+    ]);
+    api.markIssueReminderRead.mockResolvedValue({
+      id: reminder.id,
+      read_at: '2026-12-03T10:00:00Z',
+    });
+    render(
+      <MemoryRouter>
+        <FieldFollowupPage onAssignmentRead={onAssignmentRead} />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('已分派给我')).toBeVisible();
+    expect(await screen.findByRole('link', { name: title })).toHaveAttribute(
+      'href',
+      '/assigned-issues/assembly/issue',
+    );
+    await user.click(
+      screen.getByRole('button', { name: /已分派给我 ISS-0177 标为已读/ }),
+    );
+    expect(onAssignmentRead).toHaveBeenCalledOnce();
+  });
+
+  it('updates an open inbox on focus and preserves read status through a stale response', async () => {
+    const user = userEvent.setup();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const assignment: IssueReminder = {
+      ...reminder,
+      id: 'issue:ASSIGNED:log',
+      kind: 'ASSIGNED',
+      personal: true,
+    };
+    let releasePoll: (value: IssueReminder[]) => void = () => undefined;
+    const stalePoll = new Promise<IssueReminder[]>((resolve) => {
+      releasePoll = resolve;
+    });
+    api.fetchIssueReminders
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([assignment])
+      .mockReturnValueOnce(stalePoll);
+    api.markIssueReminderRead.mockResolvedValue({
+      id: assignment.id,
+      read_at: '2026-12-03T10:00:00Z',
+    });
+    try {
+      render(
+        <MemoryRouter>
+          <FieldFollowupPage />
+        </MemoryRouter>,
+      );
+      expect(await screen.findByText('当前没有未读提醒。')).toBeVisible();
+      fireEvent.focus(window);
+      expect(await screen.findByText('已分派给我')).toBeVisible();
+
+      fireEvent.focus(window);
+      expect(api.fetchIssueReminders).toHaveBeenCalledTimes(3);
+      await user.click(
+        screen.getByRole('button', { name: /已分派给我 ISS-0177 标为已读/ }),
+      );
+      expect(await screen.findByText('当前没有未读提醒。')).toBeVisible();
+      await act(async () => releasePoll([assignment]));
+      expect(screen.getByText('当前没有未读提醒。')).toBeVisible();
+    } finally {
+      hidden.mockRestore();
+    }
   });
 
   it('searches verified cases and switches to the linked milestone archive', async () => {

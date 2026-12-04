@@ -52,7 +52,11 @@ function issuePath(projectId: string, issueId: string): string {
   return `/projects/${encodeURIComponent(projectId)}?issue=${encodedIssueId}#issue-${encodedIssueId}`;
 }
 
-export function FieldFollowupPage() {
+export function FieldFollowupPage({
+  onAssignmentRead,
+}: {
+  onAssignmentRead?: () => void;
+}) {
   const [items, setItems] = useState<readonly IssueReminder[]>();
   const [onlyUnread, setOnlyUnread] = useState(true);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
@@ -62,24 +66,54 @@ export function FieldFollowupPage() {
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
-    const request = new AbortController();
-    void fetchIssueReminders(request.signal)
-      .then((reminders) => {
-        if (!request.signal.aborted) setItems(reminders);
-      })
-      .catch((caught: unknown) => {
-        if (!request.signal.aborted) setError(errorMessage(caught));
-      })
-      .finally(() => {
-        if (!request.signal.aborted) setLoading(false);
-      });
-    return () => request.abort();
+    let request: AbortController | undefined;
+
+    async function refresh(background = false) {
+      if (request || (background && document.hidden)) return;
+      const controller = new AbortController();
+      request = controller;
+      try {
+        const reminders = await fetchIssueReminders(controller.signal);
+        if (controller.signal.aborted) return;
+        setItems((current) => {
+          const knownReads = new Map(
+            current?.map(({ id, read_at }) => [id, read_at]),
+          );
+          return reminders.map((item) => {
+            const readAt = knownReads.get(item.id);
+            // An in-flight refresh can predate a successful mark-read request.
+            return readAt && !item.read_at
+              ? { ...item, read_at: readAt }
+              : item;
+          });
+        });
+      } catch (caught) {
+        if (!controller.signal.aborted && !background) {
+          setError(errorMessage(caught));
+        }
+      } finally {
+        if (!controller.signal.aborted && !background) setLoading(false);
+        if (request === controller) request = undefined;
+      }
+    }
+
+    void refresh();
+    const refreshIfVisible = () => void refresh(true);
+    const interval = window.setInterval(refreshIfVisible, 45_000);
+    window.addEventListener('focus', refreshIfVisible);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      request?.abort();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refreshIfVisible);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
   }, [refreshCount]);
 
   const unread = items?.filter((item) => !item.read_at) ?? [];
   const visible = onlyUnread ? unread : (items ?? []);
 
-  async function markRead(id: string) {
+  async function markRead({ id, kind }: IssueReminder) {
     setPending((ids) => new Set([...ids, id]));
     setError('');
     setNotice('');
@@ -89,6 +123,7 @@ export function FieldFollowupPage() {
         current?.map((item) => (item.id === id ? { ...item, read_at } : item)),
       );
       setNotice('提醒已标为已读。');
+      if (kind === 'ASSIGNED') onAssignmentRead?.();
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -160,7 +195,13 @@ export function FieldFollowupPage() {
                   </span>
                 </p>
                 <h2>
-                  <Link to={issuePath(item.project_id, item.issue_id)}>
+                  <Link
+                    to={
+                      item.personal
+                        ? `/assigned-issues/${encodeURIComponent(item.project_id)}/${encodeURIComponent(item.issue_id)}`
+                        : issuePath(item.project_id, item.issue_id)
+                    }
+                  >
                     {item.title}
                   </Link>
                 </h2>
@@ -181,7 +222,7 @@ export function FieldFollowupPage() {
                     className="button-secondary"
                     aria-label={`${reminderLabels[item.kind]} ${item.issue_no} 标为已读`}
                     disabled={loading || pending.has(item.id)}
-                    onClick={() => void markRead(item.id)}
+                    onClick={() => void markRead(item)}
                   >
                     {pending.has(item.id) ? '正在保存…' : '标为已读'}
                   </button>

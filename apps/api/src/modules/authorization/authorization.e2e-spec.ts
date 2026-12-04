@@ -78,6 +78,7 @@ describe('Authorization runtime foundation', () => {
         PermissionCodes.ISSUE_READ,
         PermissionCodes.ISSUE_CREATE,
         PermissionCodes.ISSUE_TRANSITION,
+        PermissionCodes.ISSUE_ASSIGN_COMPANY,
         PermissionCodes.ISSUE_CLOSE,
         PermissionCodes.DASHBOARD_READ,
       ],

@@ -12,9 +12,11 @@ import type {
   DailyReportListResponse,
   DailyReportResponse,
   DashboardResponse,
+  IssueAssignmentOptionsResponse,
   IssueAssignmentRequest,
   IssueAttachmentListResponse,
   IssueAttachmentResponse,
+  IssueDetailResponse,
   IssueHistoryResponse,
   IssueLessonFilters,
   IssueLessonsResponse,
@@ -270,6 +272,34 @@ export async function assignIssue(
     await api.patch<IssueResponse>(
       `/projects/${projectId}/issues/${issueId}/assignment`,
       body,
+    )
+  ).data.data;
+}
+
+export async function fetchIssueAssignmentOptions(
+  projectId: string,
+  issueId: string,
+  signal?: AbortSignal,
+) {
+  return (
+    await api.get<IssueAssignmentOptionsResponse>(
+      `/projects/${projectId}/issues/${issueId}/assignment-options`,
+      { signal },
+    )
+  ).data.data;
+}
+
+export async function fetchIssueDetail(
+  projectId: string,
+  issueId: string,
+  signal?: AbortSignal,
+) {
+  return (
+    await api.get<IssueDetailResponse>(
+      `/projects/${projectId}/issues/${issueId}`,
+      {
+        signal,
+      },
     )
   ).data.data;
 }

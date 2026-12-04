@@ -82,6 +82,7 @@ describe(FieldFollowupService.name, () => {
     ]);
     expect(reminders[2]).toMatchObject({
       id: 'issue:ASSIGNED:assignment',
+      personal: true,
       read_at: now.toISOString(),
     });
     expect(reminders[1]).not.toHaveProperty('read_at');
@@ -89,16 +90,12 @@ describe(FieldFollowupService.name, () => {
       expect.objectContaining({
         where: expect.objectContaining({
           owner_id: engineer.id,
-          project: scoped,
+          project: { deleted_at: null },
           status: { not: 'CLOSED' },
         }),
       }),
     );
-    expect(scope.buildProjectFilter).toHaveBeenCalledWith(
-      engineer,
-      'READ',
-      now,
-    );
+    expect(scope.buildProjectFilter).not.toHaveBeenCalled();
     expect(db.issueReminderRead.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ user_id: engineer.id }),
@@ -107,7 +104,7 @@ describe(FieldFollowupService.name, () => {
   });
 
   it('applies the managed-project scope and queues pending verification only for managers', async () => {
-    db.issue.findMany.mockResolvedValue([
+    db.issue.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
       {
         ...issue,
         status: 'VERIFYING',
@@ -129,6 +126,7 @@ describe(FieldFollowupService.name, () => {
       'DUE_SOON',
       'UNASSIGNED',
     ]);
+    expect(reminders.every((item) => item.personal === undefined)).toBe(true);
     expect(scope.buildProjectFilter).toHaveBeenCalledWith(
       manager,
       'MANAGE',
@@ -137,7 +135,34 @@ describe(FieldFollowupService.name, () => {
     await expect(
       service.reminders({ ...manager, role_code: 'EXECUTIVE_VIEWER' }, now),
     ).rejects.toMatchObject({ status: 403 });
-    expect(db.issue.findMany).toHaveBeenCalledTimes(1);
+    expect(db.issue.findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('deduplicates managed assignments and keeps external managers out of verification', async () => {
+    const external = {
+      ...issue,
+      id: 'external',
+      owner_id: manager.id,
+      status: 'VERIFYING',
+    };
+    const internal = { ...external, id: 'internal' };
+    db.issue.findMany
+      .mockResolvedValueOnce([external, internal])
+      .mockResolvedValueOnce([internal]);
+
+    const reminders = await service.reminders(manager, now);
+    expect(reminders.filter((item) => item.issue_id === external.id)).toEqual([
+      expect.objectContaining({ kind: 'OVERDUE', personal: true }),
+      expect.objectContaining({ kind: 'ASSIGNED', personal: true }),
+    ]);
+    expect(reminders.filter((item) => item.issue_id === internal.id)).toEqual([
+      expect.objectContaining({ kind: 'OVERDUE', personal: true }),
+      expect.objectContaining({ kind: 'WAITING_VERIFICATION' }),
+      expect.objectContaining({ kind: 'ASSIGNED', personal: true }),
+    ]);
+    expect(
+      reminders.find((item) => item.kind === 'WAITING_VERIFICATION'),
+    ).not.toHaveProperty('personal');
   });
 
   it('stores read status only for the current user and only for a current reminder', async () => {

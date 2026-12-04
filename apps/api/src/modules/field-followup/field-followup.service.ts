@@ -268,11 +268,10 @@ export class FieldFollowupService {
     now: Date,
     issueId?: string,
   ) {
-    const isEngineer = user.role_code === 'ENGINEER';
     const managesIssues =
       user.role_code === 'AFTER_SALES_SUPERVISOR' ||
       user.role_code === 'PROJECT_MANAGER';
-    if (!isEngineer && !managesIssues) {
+    if (user.role_code === 'EXECUTIVE_VIEWER') {
       throw new ForbiddenException({
         code: 'FORBIDDEN',
         message: '当前角色无现场提醒权限',
@@ -280,34 +279,53 @@ export class FieldFollowupService {
     }
     const businessDate = dateOnly(new Date(now.getTime() + 8 * hour));
     const dueThrough = new Date(new Date(businessDate).getTime() + 2 * day);
-    const rows = await this.database.issue.findMany({
+    const openIssues = {
+      id: issueId,
+      deleted_at: null,
+      status: { not: 'CLOSED' },
+    } as const satisfies Prisma.IssueWhereInput;
+    const personallyAssigned = this.database.issue.findMany({
       where: {
-        id: issueId,
-        deleted_at: null,
-        project: this.projectScope.buildProjectFilter(
-          user,
-          isEngineer ? 'READ' : 'MANAGE',
-          now,
-        ),
-        status: { not: 'CLOSED' },
-        ...(isEngineer ? { owner_id: user.id } : {}),
-        OR: [
-          { owner_id: user.id },
-          { due_on: { lte: dueThrough } },
-          { status: 'RESOLVING' },
-          ...(managesIssues
-            ? [{ status: 'VERIFYING' as const }, { owner_id: null }]
-            : []),
-        ],
+        ...openIssues,
+        owner_id: user.id,
+        project: { deleted_at: null },
       },
       select: reminderSelect,
     });
-    return rows
+    const rows = new Map<string, ReminderIssue>();
+    const managedIds = new Set<string>();
+    if (managesIssues) {
+      const managed = this.database.issue.findMany({
+        where: {
+          ...openIssues,
+          project: this.projectScope.buildProjectFilter(user, 'MANAGE', now),
+          OR: [
+            { owner_id: user.id },
+            { due_on: { lte: dueThrough } },
+            { status: { in: ['RESOLVING', 'VERIFYING'] } },
+            { owner_id: null },
+          ],
+        },
+        select: reminderSelect,
+      });
+      const [personalRows, managedRows] = await this.database.$transaction(
+        [personallyAssigned, managed],
+        { isolationLevel: 'RepeatableRead' },
+      );
+      for (const issue of personalRows) rows.set(issue.id, issue);
+      for (const issue of managedRows) {
+        rows.set(issue.id, issue);
+        managedIds.add(issue.id);
+      }
+    } else {
+      for (const issue of await personallyAssigned) rows.set(issue.id, issue);
+    }
+    return [...rows.values()]
       .flatMap((issue) =>
         createReminders(
           issue,
           user.id,
-          managesIssues,
+          managedIds.has(issue.id),
           businessDate,
           dateOnly(dueThrough),
         ),
@@ -356,12 +374,18 @@ function createReminders(
     ...(dueOn ? { due_on: dueOn } : {}),
   };
   const reminders: IssueReminder[] = [];
-  const add = (kind: IssueReminderKind, source: string) => {
-    reminders.push({ ...common, kind, id: `${issue.id}:${kind}:${source}` });
+  const personal = issue.owner_id === userId;
+  const add = (kind: IssueReminderKind, source: string, own = personal) => {
+    reminders.push({
+      ...common,
+      kind,
+      id: `${issue.id}:${kind}:${source}`,
+      ...(own ? { personal: true } : {}),
+    });
   };
   const assignment = issue.logs.find((event) => event.action === 'UPDATE');
   const transition = issue.logs.find((event) => event.action !== 'UPDATE');
-  if (issue.owner_id === userId && assignment) add('ASSIGNED', assignment.id);
+  if (personal && assignment) add('ASSIGNED', assignment.id);
   if (dueOn && dueOn <= dueThrough)
     add(dueOn < businessDate ? 'OVERDUE' : 'DUE_SOON', dueOn);
   if (
@@ -372,7 +396,7 @@ function createReminders(
     add('VERIFY_FAILED', transition.id);
   }
   if (managesIssues && issue.status === 'VERIFYING') {
-    add('WAITING_VERIFICATION', transition?.id ?? 'initial');
+    add('WAITING_VERIFICATION', transition?.id ?? 'initial', false);
   }
   if (managesIssues && !issue.owner_id) add('UNASSIGNED', 'initial');
   return reminders;

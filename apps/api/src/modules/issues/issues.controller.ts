@@ -11,7 +11,9 @@ import {
 } from '@nestjs/common';
 import type {
   CreateIssueRequest,
+  IssueAssignmentOptionsResponse,
   IssueAssignmentRequest,
+  IssueDetailResponse,
   IssueHistoryResponse,
   IssueListResponse,
   IssueRegisterResponse,
@@ -87,6 +89,19 @@ export class IssuesController {
     };
   }
 
+  @Get(':issueId')
+  @RequirePermission(PermissionCodes.ISSUE_READ)
+  async detail(
+    @Param('projectId') projectId: string,
+    @Param('issueId') issueId: string,
+    @Req() request: RequestWithContext,
+  ): Promise<IssueDetailResponse> {
+    return {
+      data: await this.issues.detail(request.user!, projectId, issueId),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
   @Get(':issueId/history')
   @RequirePermission(PermissionCodes.ISSUE_READ)
   async history(
@@ -96,6 +111,23 @@ export class IssuesController {
   ): Promise<IssueHistoryResponse> {
     return {
       data: await this.issues.history(request.user!, projectId, issueId),
+      meta: { request_id: request.requestId ?? 'missing-request-id' },
+    };
+  }
+
+  @Get(':issueId/assignment-options')
+  @RequirePermission(PermissionCodes.ISSUE_TRANSITION)
+  async assignmentOptions(
+    @Param('projectId') projectId: string,
+    @Param('issueId') issueId: string,
+    @Req() request: RequestWithContext,
+  ): Promise<IssueAssignmentOptionsResponse> {
+    return {
+      data: await this.issues.assignmentOptions(
+        request.user!,
+        projectId,
+        issueId,
+      ),
       meta: { request_id: request.requestId ?? 'missing-request-id' },
     };
   }

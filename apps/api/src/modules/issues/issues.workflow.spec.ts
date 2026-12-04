@@ -5,7 +5,7 @@ import type {
 } from '@wztk/contracts';
 
 import type { DatabaseService } from '../../infrastructure/database/database.service';
-import type { AuthorizationService } from '../authorization/authorization.service';
+import { AuthorizationService } from '../authorization/authorization.service';
 import type { ProjectDataScopeService } from '../authorization/project-data-scope.service';
 import { IssueTransitionPolicy } from './issue-transition.policy';
 import { IssuesService } from './issues.service';
@@ -25,6 +25,15 @@ const engineer: UserSummary = {
   id: 'engineer',
   display_name: '现场工程师',
   role_code: 'ENGINEER',
+};
+const candidate = {
+  id: engineer.id,
+  display_name: engineer.display_name,
+  employee_no: 'KPI-PC-101',
+  department_code: 'PC',
+  position_code: 'PC_ENGINEER',
+  permission_codes: null,
+  role: { code: 'ENGINEER' },
 };
 const issue = {
   id: 'issue',
@@ -75,11 +84,12 @@ describe('IssuesService workflow', () => {
       create: jest.fn(),
     },
     issueLog: { create: jest.fn() },
-    projectMember: { findFirst: jest.fn() },
+    user: { findFirst: jest.fn(), findMany: jest.fn() },
     dailyReport: { findFirst: jest.fn(), updateMany: jest.fn() },
   };
   const db = {
     issue: transaction.issue,
+    user: transaction.user,
     $transaction: (
       callback: (client: typeof transaction) => Promise<unknown>,
     ) => callback(transaction),
@@ -87,12 +97,12 @@ describe('IssuesService workflow', () => {
   const scope = {
     assertProjectAccess: jest.fn(),
     assertProjectBusinessWrite: jest.fn(),
+    buildProjectFilter: jest.fn(),
   };
-  const authorization = { assertPermission: jest.fn() };
   const service = new IssuesService(
     db as unknown as DatabaseService,
     scope as unknown as ProjectDataScopeService,
-    authorization as unknown as AuthorizationService,
+    new AuthorizationService(),
     new IssueTransitionPolicy(),
   );
 
@@ -100,7 +110,9 @@ describe('IssuesService workflow', () => {
     jest.resetAllMocks();
     transaction.issue.findFirst.mockResolvedValue(issue);
     transaction.issue.updateMany.mockResolvedValue({ count: 1 });
-    transaction.projectMember.findFirst.mockResolvedValue({ id: 'membership' });
+    transaction.user.findFirst.mockResolvedValue(candidate);
+    transaction.user.findMany.mockResolvedValue([candidate]);
+    scope.buildProjectFilter.mockReturnValue({ deleted_at: null });
   });
 
   it.each(['SYSTEM_ADMIN', 'ENGINEER', 'EXECUTIVE_VIEWER'] as const)(
@@ -139,12 +151,124 @@ describe('IssuesService workflow', () => {
         reason: ' ',
       }),
     ).rejects.toMatchObject({ status: 400 });
-    transaction.projectMember.findFirst.mockResolvedValueOnce(null);
+    transaction.user.findFirst.mockResolvedValueOnce(null);
     await expect(
       service.assign(manager, projectId, issue.id, assignment),
     ).rejects.toMatchObject({ status: 400 });
     expect(transaction.issue.updateMany).not.toHaveBeenCalled();
     expect(transaction.issueLog.create).not.toHaveBeenCalled();
+  });
+
+  it.each<UserSummary>([
+    { ...manager, role_code: 'AFTER_SALES_SUPERVISOR' },
+    { ...manager, position_code: 'PROJECT_DIRECTOR' },
+    { ...manager, position_code: 'R_AND_D_DIRECTOR' },
+  ])(
+    'lists enabled company candidates for authorized role or position $role_code $position_code',
+    async (actor) => {
+      transaction.user.findMany.mockResolvedValueOnce([
+        candidate,
+        { ...candidate, id: 'read-only', role: { code: 'EXECUTIVE_VIEWER' } },
+        { ...candidate, id: 'restricted', permission_codes: ['issue.read'] },
+      ]);
+      await expect(
+        service.assignmentOptions(actor, projectId, issue.id),
+      ).resolves.toEqual({
+        scope: 'COMPANY',
+        candidates: [
+          {
+            id: candidate.id,
+            display_name: candidate.display_name,
+            employee_no: candidate.employee_no,
+            department_code: candidate.department_code,
+            position_code: candidate.position_code,
+          },
+        ],
+      });
+      expect(transaction.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            deleted_at: null,
+            status: 'ACTIVE',
+            role: { deleted_at: null },
+          },
+        }),
+      );
+    },
+  );
+
+  it.each<UserSummary>([
+    manager,
+    {
+      ...manager,
+      position_code: 'AFTER_SALES_DIRECTOR',
+      permission_codes: ['issue.read', 'issue.transition'],
+    },
+  ])(
+    'keeps project-member selection for legacy or narrowed assignments',
+    async (actor) => {
+      await expect(
+        service.assignmentOptions(actor, projectId, issue.id),
+      ).resolves.toMatchObject({
+        scope: 'PROJECT',
+      });
+      expect(transaction.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            project_memberships: {
+              some: expect.objectContaining({
+                project_id: projectId,
+                deleted_at: null,
+              }),
+            },
+          }),
+        }),
+      );
+    },
+  );
+
+  it('revalidates eligible company owners at the time of assignment', async () => {
+    const director: UserSummary = {
+      ...manager,
+      position_code: 'PROJECT_DIRECTOR',
+    };
+    transaction.user.findFirst.mockResolvedValueOnce({
+      ...candidate,
+      permission_codes: ['issue.read'],
+    });
+    await expect(
+      service.assign(director, projectId, issue.id, assignment),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(transaction.issue.updateMany).not.toHaveBeenCalled();
+    transaction.issue.findUniqueOrThrow.mockResolvedValue({
+      ...issue,
+      owner_id: candidate.id,
+      owner: { display_name: candidate.display_name },
+      version: 3,
+    });
+    transaction.issueLog.create.mockResolvedValue({
+      ...verificationLog,
+      from_status: null,
+      to_status: null,
+      action: 'UPDATE',
+    });
+    await expect(
+      service.assign(director, projectId, issue.id, assignment),
+    ).resolves.toMatchObject({
+      owner_id: candidate.id,
+      owner_name: candidate.display_name,
+      latest_event: { action: 'ASSIGN' },
+    });
+    expect(transaction.user.findFirst).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: {
+          id: candidate.id,
+          status: 'ACTIVE',
+          deleted_at: null,
+          role: { deleted_at: null },
+        },
+      }),
+    );
   });
 
   it('stores an assignment and its audit event in the same transaction', async () => {
@@ -294,7 +418,7 @@ describe('IssuesService workflow', () => {
         },
       }),
     );
-    expect(transaction.projectMember.findFirst).not.toHaveBeenCalled();
+    expect(transaction.user.findFirst).not.toHaveBeenCalled();
   });
 
   it('retains a separate closure event after an engineer resubmits for verification', async () => {
@@ -349,28 +473,35 @@ describe('IssuesService workflow', () => {
     expect(transaction.issueLog.create).toHaveBeenCalledTimes(2);
   });
 
-  it('returns history only within the requested project read scope', async () => {
+  it('returns history for the current assignee and still rejects an unrelated project reader', async () => {
+    transaction.issue.findFirst.mockResolvedValueOnce(null);
     scope.assertProjectAccess.mockRejectedValueOnce({ status: 403 });
     await expect(
       service.history(engineer, projectId, issue.id),
     ).rejects.toMatchObject({ status: 403 });
-    expect(transaction.issue.findFirst).not.toHaveBeenCalled();
     transaction.issue.findFirst.mockResolvedValueOnce({
       logs: [verificationLog],
     });
     await expect(
-      service.history(manager, projectId, issue.id),
+      service.history(engineer, projectId, issue.id),
     ).resolves.toMatchObject([
       { action: 'VERIFY_FAILED', verification_result: verification },
     ]);
-    expect(scope.assertProjectAccess).toHaveBeenCalledWith(
-      manager,
-      projectId,
-      'READ',
-    );
-    expect(transaction.issue.findFirst).toHaveBeenCalledWith(
+    expect(scope.assertProjectAccess).toHaveBeenCalledTimes(1);
+    expect(transaction.issue.findFirst).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: { id: issue.id, project_id: projectId, deleted_at: null },
+        where: expect.objectContaining({
+          id: issue.id,
+          project_id: projectId,
+          deleted_at: null,
+          OR: expect.arrayContaining([
+            {
+              owner_id: engineer.id,
+              project: { deleted_at: null },
+              status: { in: ['OPEN', 'ANALYZING', 'RESOLVING', 'VERIFYING'] },
+            },
+          ]),
+        }),
       }),
     );
   });
@@ -411,6 +542,7 @@ describe('IssuesService workflow', () => {
           },
         },
       }),
+      include: { owner: { select: { display_name: true } } },
     });
     expect(transaction.dailyReport.updateMany).toHaveBeenCalledTimes(1);
     expect(transaction.dailyReport.updateMany).toHaveBeenCalledWith({

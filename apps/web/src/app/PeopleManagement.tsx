@@ -65,6 +65,7 @@ const permissionLabels: Partial<Record<PermissionCode, string>> = {
   'issue.read': '查看问题',
   'issue.create': '录入问题',
   'issue.transition': '处理问题',
+  'issue.assign.company': '跨部门分派问题',
   'issue.close': '关闭问题',
   'issue.reopen': '重开问题',
   'dashboard.read': '查看经营看板',

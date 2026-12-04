@@ -294,6 +294,17 @@ textarea {
   color: var(--brand);
   background: #edf4fc;
 }
+.assignment-reminder-count {
+  display: inline-block;
+  min-width: 1.4em;
+  margin-inline-start: 0.35rem;
+  padding-inline: 0.25rem;
+  border-radius: 1em;
+  background: var(--brand);
+  color: white;
+  text-align: center;
+  font-size: 0.75rem;
+}
 .workspace-main {
   width: min(94rem, 100%);
   margin: 0 auto;

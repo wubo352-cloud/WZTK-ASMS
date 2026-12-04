@@ -31,7 +31,9 @@ const api = vi.hoisted(() => ({
   addReportIssue: vi.fn(),
   createIssue: vi.fn(),
   assignIssue: vi.fn(),
+  fetchIssueAssignmentOptions: vi.fn(),
   fetchIssueHistory: vi.fn(),
+  fetchIssueReminders: vi.fn(),
   transitionIssue: vi.fn(),
 }));
 
@@ -117,7 +119,12 @@ describe('TrialApp', () => {
     api.createReport.mockResolvedValue({ id: 'r1' });
     api.createIssue.mockResolvedValue({ id: 'i1' });
     api.assignIssue.mockResolvedValue({ id: 'i1' });
+    api.fetchIssueAssignmentOptions.mockResolvedValue({
+      scope: 'PROJECT',
+      candidates: [],
+    });
     api.fetchIssueHistory.mockResolvedValue([]);
+    api.fetchIssueReminders.mockResolvedValue([]);
     api.transitionIssue.mockResolvedValue({ id: 'i1' });
   });
 
@@ -417,6 +424,114 @@ describe('TrialApp', () => {
       version: 4,
       verification_result: '复检通过，记录已保存',
     });
+  });
+
+  it('groups company assignment candidates by department and submits an account outside the project', async () => {
+    api.restoreSession.mockResolvedValue({
+      ...manager,
+      role_code: 'AFTER_SALES_SUPERVISOR',
+    });
+    const assigned = {
+      id: 'i1',
+      issue_no: 'LOCAL-ISS-001',
+      title: '虚构跨部门问题',
+      description: '仅用于验收',
+      status: 'ANALYZING',
+      risk_level: 'LOW',
+      version: 4,
+      due_on: '2026-12-06',
+      next_step: '检查试用程序',
+    };
+    api.fetchIssues.mockResolvedValueOnce([assigned]).mockResolvedValue([
+      {
+        ...assigned,
+        owner_id: 'plc-account',
+        owner_name: '虚构 PLC 员工',
+        version: 5,
+      },
+    ]);
+    api.fetchIssueAssignmentOptions.mockResolvedValue({
+      scope: 'COMPANY',
+      candidates: [
+        {
+          id: 'plc-account',
+          display_name: '虚构 PLC 员工',
+          employee_no: 'T102',
+          department_code: 'PLC',
+          position_code: 'PLC_ENGINEER',
+        },
+        {
+          id: 'sales-account',
+          display_name: '虚构售后员工',
+          employee_no: 'T103',
+          department_code: 'AFTER_SALES',
+          position_code: 'AFTER_SALES_ENGINEER',
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    showProject();
+    await user.click(await screen.findByRole('button', { name: '分派问题' }));
+    const select = await screen.findByRole('combobox', { name: '分派负责人' });
+    expect(api.fetchIssueAssignmentOptions).toHaveBeenCalledWith(
+      'p1',
+      'i1',
+      expect.any(AbortSignal),
+    );
+    expect(within(select).getByRole('group', { name: 'PLC' })).toBeVisible();
+    expect(within(select).getByRole('group', { name: '售后部' })).toBeVisible();
+    await user.selectOptions(select, 'plc-account');
+    await user.type(screen.getByLabelText('分派说明'), '由控制部门确认');
+    await user.click(screen.getByRole('button', { name: '确认分派' }));
+    expect(api.assignIssue).toHaveBeenCalledWith('p1', 'i1', {
+      owner_id: 'plc-account',
+      due_on: '2026-12-06',
+      next_step: '检查试用程序',
+      reason: '由控制部门确认',
+      version: 4,
+    });
+    expect(await screen.findByText('负责人 · 虚构 PLC 员工')).toBeVisible();
+    expect(screen.getByRole('button', { name: '流转至 处理中' })).toBeVisible();
+  });
+
+  it('keeps project assignment scoped to server options after retrying the directory', async () => {
+    api.fetchIssues.mockResolvedValue([
+      {
+        id: 'i1',
+        issue_no: 'LOCAL-ISS-002',
+        title: '虚构项目问题',
+        description: '仅用于验收',
+        status: 'OPEN',
+        risk_level: 'LOW',
+        version: 1,
+      },
+    ]);
+    api.fetchIssueAssignmentOptions
+      .mockRejectedValueOnce(new Error('network lost'))
+      .mockResolvedValueOnce({
+        scope: 'PROJECT',
+        candidates: [
+          {
+            id: 'project-account',
+            display_name: '虚构项目人员',
+            employee_no: 'T104',
+            department_code: null,
+            position_code: null,
+          },
+        ],
+      });
+    const user = userEvent.setup();
+    showProject();
+    await user.click(await screen.findByRole('button', { name: '分派问题' }));
+    expect(
+      await screen.findByText('读取可分派人员失败。提交失败'),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: '确认分派' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '重试读取人员' }));
+    const select = await screen.findByRole('combobox', { name: '分派负责人' });
+    expect(within(select).getByText('请选择有效项目成员')).toBeVisible();
+    expect(within(select).getByText('虚构项目人员 · T104')).toBeVisible();
+    expect(api.assignIssue).not.toHaveBeenCalled();
   });
 
   it('lets the project leader return a failed retest for correction without closing the issue', async () => {

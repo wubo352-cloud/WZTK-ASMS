@@ -1,6 +1,8 @@
 import type {
   DailyReportSummary,
+  IssueAssignmentRequest,
   IssueCategory,
+  IssueDetail,
   IssueHistoryEvent,
   IssueStatus,
   IssueSummary,
@@ -28,6 +30,7 @@ import {
   assignIssue,
   createIssue,
   errorMessage,
+  fetchIssueDetail,
   fetchIssueHistory,
   fetchIssues,
   fetchProject,
@@ -39,10 +42,12 @@ import {
   restoreSession,
   transitionIssue,
 } from '../shared/api/client';
+import { AssignmentReminderLink } from './AssignmentReminderLink';
 import { DailyReportForm } from './DailyReportForm';
 import { DashboardPage } from './DashboardPage';
 import { EngineerReporting } from './EngineerReporting';
 import { FieldFollowupPage, IssueLessonsPage } from './FieldFollowupPages';
+import { IssueAssignmentForm } from './IssueAssignmentForm';
 import { IssueAttachments } from './IssueAttachments';
 import { issueCategories } from './issue-labels';
 import { IssueRegister } from './IssueRegister';
@@ -190,6 +195,7 @@ function AuthenticatedShell({
   onSignedOut: () => void;
 }) {
   const navigate = useNavigate();
+  const [remindersVersion, setRemindersVersion] = useState(0);
   const canViewDashboard = hasPermission(
     user,
     'dashboard.read',
@@ -203,9 +209,12 @@ function AuthenticatedShell({
   const canManagePeople = user.role_code === 'SYSTEM_ADMIN';
   const canSeeReminders =
     canViewIssues &&
-    ['PROJECT_MANAGER', 'AFTER_SALES_SUPERVISOR', 'ENGINEER'].includes(
-      user.role_code,
-    );
+    [
+      'SYSTEM_ADMIN',
+      'PROJECT_MANAGER',
+      'AFTER_SALES_SUPERVISOR',
+      'ENGINEER',
+    ].includes(user.role_code);
   const canCreateProject =
     user.project_scope !== 'ASSIGNED' &&
     hasPermission(user, 'project.manage') &&
@@ -267,7 +276,9 @@ function AuthenticatedShell({
         {canViewDashboard && <NavLink to="/dashboard">首页</NavLink>}
         {canViewProjects && <NavLink to="/projects">项目</NavLink>}
         {canViewIssues && <NavLink to="/issues">问题台账</NavLink>}
-        {canSeeReminders && <NavLink to="/follow-up">提醒</NavLink>}
+        {canSeeReminders && (
+          <AssignmentReminderLink refreshKey={remindersVersion} />
+        )}
         {canViewIssues && canViewProjects && (
           <NavLink to="/lessons">复盘与验收</NavLink>
         )}
@@ -312,7 +323,23 @@ function AuthenticatedShell({
           />
           <Route
             path="/follow-up"
-            element={canSeeReminders ? <FieldFollowupPage /> : defaultPage}
+            element={
+              canSeeReminders ? (
+                <FieldFollowupPage
+                  onAssignmentRead={() =>
+                    setRemindersVersion((value) => value + 1)
+                  }
+                />
+              ) : (
+                defaultPage
+              )
+            }
+          />
+          <Route
+            path="/assigned-issues/:projectId/:issueId"
+            element={
+              canViewIssues ? <AssignedIssuePage user={user} /> : defaultPage
+            }
           />
           <Route
             path="/lessons"
@@ -355,6 +382,107 @@ function AuthenticatedShell({
         </Routes>
       </main>
     </div>
+  );
+}
+
+function AssignedIssuePage({ user }: { user: UserSummary }) {
+  const { projectId = '', issueId = '' } = useParams();
+  return (
+    <AssignedIssueWorkspace
+      key={`${projectId}:${issueId}`}
+      projectId={projectId}
+      issueId={issueId}
+      user={user}
+    />
+  );
+}
+
+function AssignedIssueWorkspace({
+  projectId,
+  issueId,
+  user,
+}: {
+  projectId: string;
+  issueId: string;
+  user: UserSummary;
+}) {
+  const [detail, setDetail] = useState<IssueDetail>();
+  const [error, setError] = useState('');
+  const request = useRef<AbortController>(null);
+
+  async function load() {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const data = await fetchIssueDetail(
+        projectId,
+        issueId,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setDetail(data);
+        setError('');
+      }
+    } catch (caught) {
+      if (!controller.signal.aborted) {
+        setDetail(undefined);
+        setError(errorMessage(caught));
+      }
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    return () => request.current?.abort();
+  }, [projectId, issueId]);
+
+  const canWork =
+    detail?.issue.owner_id === user.id &&
+    hasPermission(
+      user,
+      'issue.transition',
+      user.role_code !== 'EXECUTIVE_VIEWER',
+    );
+  return (
+    <>
+      <Link className="back-link" to="/follow-up">
+        ← 返回提醒
+      </Link>
+      {error && <ErrorBanner message={error} />}
+      {!detail && !error && (
+        <div className="center-state">正在读取分派问题…</div>
+      )}
+      {detail && (
+        <>
+          <div className="detail-heading">
+            <div>
+              <p className="eyebrow">
+                {detail.project_no} · {detail.project_name}
+              </p>
+              <h1>分派问题</h1>
+            </div>
+            {detail.can_open_project && (
+              <Link
+                to={`/projects/${projectId}?issue=${issueId}#issue-${issueId}`}
+              >
+                在项目中查看
+              </Link>
+            )}
+          </div>
+          <IssueItem
+            projectId={projectId}
+            issue={detail.issue}
+            user={user}
+            canWrite={canWork}
+            canManage={false}
+            canAssign={false}
+            canUpload={false}
+            onChanged={() => void load()}
+          />
+        </>
+      )}
+    </>
   );
 }
 
@@ -1020,9 +1148,10 @@ function IssueItem({
   user,
   canWrite,
   canManage,
+  canAssign = canManage,
   canUpload,
-  owners,
-  reports,
+  owners = [],
+  reports = [],
   onChanged,
 }: {
   projectId: string;
@@ -1030,9 +1159,10 @@ function IssueItem({
   user: UserSummary;
   canWrite: boolean;
   canManage: boolean;
+  canAssign?: boolean;
   canUpload: boolean;
-  owners: ReturnType<typeof eligibleIssueOwners>;
-  reports: readonly DailyReportSummary[];
+  owners?: readonly ProjectDetail['members'][number][];
+  reports?: readonly DailyReportSummary[];
   onChanged: () => void;
 }) {
   const [error, setError] = useState('');
@@ -1050,7 +1180,7 @@ function IssueItem({
   const owner = owners.find((member) => member.user_id === issue.owner_id);
   const assignmentNeeded =
     issue.status === 'ANALYZING' &&
-    (!owner || !issue.due_on || !issue.next_step);
+    (!issue.owner_id || !issue.due_on || !issue.next_step);
   const canAdvance =
     canWrite &&
     !assignmentNeeded &&
@@ -1111,24 +1241,11 @@ function IssueItem({
     );
   }
 
-  function submitAssignment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const ownerId = String(fields.get('owner_id') ?? '');
-    const dueOn = String(fields.get('due_on') ?? '');
-    const nextStep = String(fields.get('next_step') ?? '').trim();
-    const reason = String(fields.get('reason') ?? '').trim();
-    if (!ownerId || !dueOn || !nextStep || !reason) {
-      setError('请补齐负责人、计划处理日期、下一步和分派说明。');
-      return;
-    }
+  function submitAssignment(details: Omit<IssueAssignmentRequest, 'version'>) {
     void changeIssue(() =>
       assignIssue(projectId, issue.id, {
+        ...details,
         version: issue.version,
-        owner_id: ownerId,
-        due_on: dueOn,
-        next_step: nextStep,
-        reason,
       }),
     );
   }
@@ -1163,8 +1280,9 @@ function IssueItem({
       )}
       <p>
         负责人 ·{' '}
-        {owner?.display_name ??
-          (issue.owner_id ? '成员不在当前名单' : '未分派')}
+        {issue.owner_name ??
+          owner?.display_name ??
+          (issue.owner_id ? '已分派' : '未分派')}
       </p>
       {issue.due_on && <p>计划处理日期 · {issue.due_on}</p>}
       {issue.next_step && <p>下一步 · {issue.next_step}</p>}
@@ -1213,84 +1331,42 @@ function IssueItem({
           分派负责人、计划处理日期和下一步后可进入处理。
         </p>
       )}
-      {canManage && !isClosed && !action && (
-        <div className="workflow-toolbar">
-          {owners.length > 0 && (
-            <button
-              type="button"
-              className="button-secondary button-small"
-              disabled={submitting}
-              onClick={() => setAction('assign')}
-            >
-              {issue.owner_id && issue.next_step
-                ? '改派或调整计划'
-                : '分派问题'}
-            </button>
-          )}
-          {issue.status === 'VERIFYING' && (
-            <button
-              type="button"
-              className="button-secondary button-small"
-              disabled={submitting}
-              onClick={() => setAction('reject')}
-            >
-              复测未通过，退回处理
-            </button>
-          )}
-        </div>
-      )}
-      {action === 'assign' && canManage && !isClosed && (
-        <form className="stack-form compact-form" onSubmit={submitAssignment}>
-          <label>
-            分派负责人
-            <select
-              name="owner_id"
-              required
-              defaultValue={owner?.user_id ?? ''}
-            >
-              <option value="" disabled>
-                请选择有效项目成员
-              </option>
-              {owners.map((member) => (
-                <option key={member.user_id} value={member.user_id}>
-                  {member.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            计划处理日期
-            <input
-              type="date"
-              name="due_on"
-              required
-              defaultValue={issue.due_on}
-            />
-          </label>
-          <label>
-            下一步
-            <textarea
-              name="next_step"
-              required
-              maxLength={2000}
-              rows={2}
-              defaultValue={issue.next_step}
-            />
-          </label>
-          <label>
-            分派说明
-            <textarea name="reason" required maxLength={1000} rows={2} />
-          </label>
-          <button disabled={submitting}>确认分派</button>
-          <button
-            type="button"
-            className="button-secondary"
-            disabled={submitting}
-            onClick={cancelAction}
-          >
-            取消
-          </button>
-        </form>
+      {(canAssign || (canManage && issue.status === 'VERIFYING')) &&
+        !isClosed &&
+        !action && (
+          <div className="workflow-toolbar">
+            {canAssign && (
+              <button
+                type="button"
+                className="button-secondary button-small"
+                disabled={submitting}
+                onClick={() => setAction('assign')}
+              >
+                {issue.owner_id && issue.next_step
+                  ? '改派或调整计划'
+                  : '分派问题'}
+              </button>
+            )}
+            {canManage && issue.status === 'VERIFYING' && (
+              <button
+                type="button"
+                className="button-secondary button-small"
+                disabled={submitting}
+                onClick={() => setAction('reject')}
+              >
+                复测未通过，退回处理
+              </button>
+            )}
+          </div>
+        )}
+      {action === 'assign' && canAssign && !isClosed && (
+        <IssueAssignmentForm
+          issue={issue}
+          projectId={projectId}
+          submitting={submitting}
+          onAssign={submitAssignment}
+          onCancel={cancelAction}
+        />
       )}
       {((action === 'advance' && canAdvance && needsForm) ||
         (action === 'reject' && canManage && issue.status === 'VERIFYING')) && (

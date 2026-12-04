@@ -34,6 +34,7 @@ export type PermissionCode =
   | 'issue.read'
   | 'issue.create'
   | 'issue.transition'
+  | 'issue.assign.company'
   | 'issue.close'
   | 'issue.reopen'
   | 'dashboard.read'
@@ -314,6 +315,7 @@ export interface IssueSummary {
   readonly project_id: string;
   readonly creator_id: string;
   readonly owner_id?: string;
+  readonly owner_name?: string;
   readonly title: string;
   readonly description: string;
   readonly equipment?: string;
@@ -369,6 +371,21 @@ export interface IssueAssignmentRequest {
   readonly version: number;
 }
 
+export interface IssueAssignmentCandidate {
+  readonly id: string;
+  readonly display_name: string;
+  readonly employee_no: string;
+  readonly department_code: PersonnelDepartmentCode | null;
+  readonly position_code: PersonnelPositionCode | null;
+}
+
+export interface IssueAssignmentOptions {
+  readonly scope: 'COMPANY' | 'PROJECT';
+  readonly candidates: readonly IssueAssignmentCandidate[];
+}
+
+export type IssueAssignmentOptionsResponse = ApiSuccess<IssueAssignmentOptions>;
+
 export interface IssueHistoryEvent {
   readonly id: string;
   readonly action:
@@ -385,6 +402,15 @@ export interface IssueHistoryEvent {
 export type IssueListResponse = ApiSuccess<readonly IssueSummary[]>;
 
 export type IssueResponse = ApiSuccess<IssueSummary>;
+
+export interface IssueDetail {
+  readonly issue: IssueSummary;
+  readonly project_no: string;
+  readonly project_name: string;
+  readonly can_open_project: boolean;
+}
+
+export type IssueDetailResponse = ApiSuccess<IssueDetail>;
 
 export type IssueHistoryResponse = ApiSuccess<readonly IssueHistoryEvent[]>;
 
@@ -490,6 +516,7 @@ export interface IssueReminder {
   readonly owner_name?: string;
   readonly due_on?: ISODate;
   readonly read_at?: ISODateTime;
+  readonly personal?: boolean;
 }
 
 export interface IssueReminderReadReceipt {

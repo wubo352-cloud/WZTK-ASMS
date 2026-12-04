@@ -9,8 +9,10 @@ import {
 import { Prisma } from '@prisma/client';
 import type {
   CreateIssueRequest,
+  IssueAssignmentOptions,
   IssueAssignmentRequest,
   IssueCategory,
+  IssueDetail,
   IssueHistoryEvent,
   IssueRegisterRow,
   IssueStatus,
@@ -30,11 +32,15 @@ import {
 } from '../../common/validation/request-validation';
 import { DatabaseService } from '../../infrastructure/database/database.service';
 import { AuthorizationService } from '../authorization/authorization.service';
-import { PermissionCodes } from '../authorization/authorization.constants';
+import {
+  PermissionCodes,
+  ROLE_PERMISSION_CODES,
+} from '../authorization/authorization.constants';
 import { ProjectDataScopeService } from '../authorization/project-data-scope.service';
 import { dateOnly } from '../projects/projects.service';
 import { IssueTransitionPolicy } from './issue-transition.policy';
 import { optionalIssueDiscoveryTime } from './issue-discovery-time';
+import { issueRecordFilter, personalWorkStatuses } from './issue-record-scope';
 import {
   buildWeeklyIssueRow,
   parseIssueReportPeriod,
@@ -65,6 +71,25 @@ const ISSUE_STATUSES: readonly IssueStatus[] = [
   'CLOSED',
 ];
 
+const issueOwnerSelect = { select: { display_name: true } } as const;
+
+const assigneeSelect = {
+  id: true,
+  display_name: true,
+  employee_no: true,
+  department_code: true,
+  position_code: true,
+  permission_codes: true,
+  role: { select: { code: true } },
+} as const satisfies Prisma.UserSelect;
+
+const companyAssignmentPositions = [
+  'AFTER_SALES_SUPERVISOR',
+  'AFTER_SALES_DIRECTOR',
+  'PROJECT_DIRECTOR',
+  'R_AND_D_DIRECTOR',
+];
+
 const issueRegisterSelect = {
   id: true,
   project_id: true,
@@ -80,7 +105,7 @@ const issueRegisterSelect = {
   status: true,
   creator: { select: { display_name: true } },
   owner_id: true,
-  owner: { select: { display_name: true } },
+  owner: issueOwnerSelect,
   discovered_at: true,
   created_at: true,
   updated_at: true,
@@ -128,6 +153,7 @@ export class IssuesService {
       where: { project_id: projectId, deleted_at: null },
       orderBy: [{ status: 'asc' }, { updated_at: 'desc' }],
       include: {
+        owner: issueOwnerSelect,
         logs: {
           where: { action: { in: ['TRANSITION', 'CLOSE', 'REOPEN'] } },
           orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
@@ -221,14 +247,59 @@ export class IssuesService {
     };
   }
 
+  async detail(
+    user: UserSummary,
+    projectId: string,
+    issueId: string,
+  ): Promise<IssueDetail> {
+    const issue = await this.database.issue.findFirst({
+      where: issueRecordFilter(
+        user,
+        this.projectScope.buildProjectFilter(user, 'READ'),
+        projectId,
+        issueId,
+      ),
+      include: {
+        owner: { select: { display_name: true } },
+        project: { select: { project_no: true, name: true } },
+        logs: {
+          where: { action: { in: ['TRANSITION', 'CLOSE', 'REOPEN'] } },
+          orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+          take: 1,
+          select: issueLogSelect,
+        },
+      },
+    });
+    if (!issue) {
+      await this.projectScope.assertProjectAccess(user, projectId, 'READ');
+      issueNotFound();
+    }
+    const latest = issue.logs[0];
+    return {
+      issue: {
+        ...toSummary(issue),
+        ...(latest ? { latest_event: toHistoryEvent(latest) } : {}),
+      },
+      project_no: issue.project.project_no,
+      project_name: issue.project.name,
+      can_open_project:
+        this.authorization.hasPermission(user, PermissionCodes.PROJECT_READ) &&
+        (await this.projectScope.canAccessProject(user, projectId, 'READ')),
+    };
+  }
+
   async history(
     user: UserSummary,
     projectId: string,
     issueId: string,
   ): Promise<readonly IssueHistoryEvent[]> {
-    await this.projectScope.assertProjectAccess(user, projectId, 'READ');
     const issue = await this.database.issue.findFirst({
-      where: { id: issueId, project_id: projectId, deleted_at: null },
+      where: issueRecordFilter(
+        user,
+        this.projectScope.buildProjectFilter(user, 'READ'),
+        projectId,
+        issueId,
+      ),
       select: {
         logs: {
           where: { action: { in: [...issueHistoryActions] } },
@@ -237,7 +308,10 @@ export class IssuesService {
         },
       },
     });
-    if (!issue) issueNotFound();
+    if (!issue) {
+      await this.projectScope.assertProjectAccess(user, projectId, 'READ');
+      issueNotFound();
+    }
     return issue.logs.map(toHistoryEvent);
   }
 
@@ -259,6 +333,7 @@ export class IssuesService {
     ) => {
       const issue = await database.issue.findUnique({
         where: { client_request_id: input.client_request_id },
+        include: { owner: issueOwnerSelect },
       });
       if (!issue) return undefined;
       if (
@@ -280,7 +355,7 @@ export class IssuesService {
         const existing = await existingIssue(transaction);
         if (existing) return existing;
         if (input.owner_id) {
-          await assertActiveOwner(transaction, projectId, input.owner_id);
+          await assertAssigneeAccount(transaction, input.owner_id, projectId);
         }
         if (input.daily_report_id) {
           const report = await transaction.dailyReport.findFirst({
@@ -333,6 +408,7 @@ export class IssuesService {
               },
             },
           },
+          include: { owner: issueOwnerSelect },
         });
         if (daily_report_id) {
           const updatedReport = await transaction.dailyReport.updateMany({
@@ -365,6 +441,62 @@ export class IssuesService {
     }
   }
 
+  async assignmentOptions(
+    user: UserSummary,
+    projectId: string,
+    issueId: string,
+  ): Promise<IssueAssignmentOptions> {
+    const company = await this.assertAssignmentAccess(user, projectId);
+    const issue = await this.database.issue.findFirst({
+      where: {
+        id: issueId,
+        project_id: projectId,
+        deleted_at: null,
+        project: { deleted_at: null },
+      },
+      select: { id: true },
+    });
+    if (!issue) issueNotFound();
+    const people = await this.database.user.findMany({
+      where: assigneeAccountWhere(company ? undefined : projectId),
+      select: assigneeSelect,
+      orderBy: [
+        { department_code: 'asc' },
+        { display_name: 'asc' },
+        { id: 'asc' },
+      ],
+    });
+    return {
+      scope: company ? 'COMPANY' : 'PROJECT',
+      candidates: people.filter(canHandleIssues).map((person) => ({
+        id: person.id,
+        display_name: person.display_name,
+        employee_no: person.employee_no,
+        department_code: person.department_code,
+        position_code: person.position_code,
+      })),
+    };
+  }
+
+  private async assertAssignmentAccess(
+    user: UserSummary,
+    projectId: string,
+  ): Promise<boolean> {
+    this.transitionPolicy.assertCanAssign(user.role_code);
+    this.authorization.assertPermission(user, PermissionCodes.ISSUE_READ);
+    this.authorization.assertPermission(user, PermissionCodes.ISSUE_TRANSITION);
+    await this.projectScope.assertProjectBusinessWrite(user, projectId);
+    return (
+      this.authorization.hasPermission(
+        user,
+        PermissionCodes.ISSUE_ASSIGN_COMPANY,
+      ) &&
+      (user.position_code
+        ? companyAssignmentPositions.includes(user.position_code)
+        : user.role_code === 'AFTER_SALES_SUPERVISOR')
+    );
+  }
+
   async assign(
     user: UserSummary,
     projectId: string,
@@ -374,8 +506,7 @@ export class IssuesService {
     if (!body || typeof body !== 'object') {
       invalid('body', '必须提供分派内容');
     }
-    this.transitionPolicy.assertCanAssign(user.role_code);
-    await this.projectScope.assertProjectBusinessWrite(user, projectId);
+    const company = await this.assertAssignmentAccess(user, projectId);
     assertVersion(body.version);
     const ownerId = requiredText(body.owner_id, 'owner_id', 36);
     const dueOn = isoDate(body.due_on, 'due_on');
@@ -395,7 +526,11 @@ export class IssuesService {
           message: '已关闭的问题需重新打开后再分派',
         });
       }
-      await assertActiveOwner(transaction, projectId, ownerId);
+      await assertAssigneeAccount(
+        transaction,
+        ownerId,
+        company ? undefined : projectId,
+      );
       const changed = await transaction.issue.updateMany({
         where: { id: issue.id, version: body.version, deleted_at: null },
         data: {
@@ -409,6 +544,7 @@ export class IssuesService {
       if (changed.count !== 1) issueConflict();
       const updated = await transaction.issue.findUniqueOrThrow({
         where: { id: issue.id },
+        include: { owner: issueOwnerSelect },
       });
       const log = await transaction.issueLog.create({
         data: {
@@ -432,18 +568,27 @@ export class IssuesService {
     if (!body || typeof body !== 'object') {
       invalid('body', '必须提供流转内容');
     }
-    await this.projectScope.assertProjectBusinessWrite(user, projectId);
     this.authorization.assertPermission(user, PermissionCodes.ISSUE_TRANSITION);
     const toStatus = enumValue(body.to_status, 'to_status', ISSUE_STATUSES);
     assertVersion(body.version);
+    const writeMode = user.role_code === 'PROJECT_MANAGER' ? 'MANAGE' : 'READ';
+    const scope = issueRecordFilter(
+      user,
+      this.projectScope.buildProjectFilter(user, writeMode),
+      projectId,
+      issueId,
+      this.authorization.hasPermission(user, PermissionCodes.ISSUE_READ)
+        ? personalWorkStatuses
+        : [],
+    );
 
     return this.database.$transaction(async (transaction) => {
-      const issue = await findIssueForUpdate(
-        transaction,
-        projectId,
-        issueId,
-        body.version,
-      );
+      const issue = await transaction.issue.findFirst({ where: scope });
+      if (!issue) {
+        await this.projectScope.assertProjectBusinessWrite(user, projectId);
+        issueNotFound();
+      }
+      if (issue.version !== body.version) issueConflict();
 
       this.transitionPolicy.assertAllowed(
         user.role_code,
@@ -457,7 +602,7 @@ export class IssuesService {
             message: '进入处理中前，请先指定负责人、计划处理日期和下一步',
           });
         }
-        await assertActiveOwner(transaction, projectId, issue.owner_id);
+        await assertAssigneeAccount(transaction, issue.owner_id);
       }
 
       const verifying = issue.status === 'VERIFYING';
@@ -497,6 +642,7 @@ export class IssuesService {
       if (changed.count !== 1) issueConflict();
       const updated = await transaction.issue.findUniqueOrThrow({
         where: { id: issue.id },
+        include: { owner: issueOwnerSelect },
       });
       const log = await transaction.issueLog.create({
         data: {
@@ -589,26 +735,61 @@ async function findIssueForUpdate(
   return issue;
 }
 
-async function assertActiveOwner(
-  database: Pick<Prisma.TransactionClient, 'projectMember'>,
-  projectId: string,
-  ownerId: string,
-): Promise<void> {
+function assigneeAccountWhere(projectId?: string): Prisma.UserWhereInput {
+  const account = {
+    deleted_at: null,
+    status: 'ACTIVE',
+    role: { deleted_at: null },
+  } as const satisfies Prisma.UserWhereInput;
+  if (!projectId) return account;
   const today = new Date(
     `${dateOnly(new Date(Date.now() + 8 * 60 * 60 * 1000))}T00:00:00.000Z`,
   );
-  const owner = await database.projectMember.findFirst({
-    where: {
-      project_id: projectId,
-      user_id: ownerId,
-      deleted_at: null,
-      joined_on: { lte: today },
-      OR: [{ left_on: null }, { left_on: { gte: today } }],
-      user: { deleted_at: null, status: 'ACTIVE' },
+  return {
+    ...account,
+    project_memberships: {
+      some: {
+        project_id: projectId,
+        deleted_at: null,
+        joined_on: { lte: today },
+        OR: [{ left_on: null }, { left_on: { gte: today } }],
+      },
     },
-    select: { id: true },
+  };
+}
+
+function canHandleIssues(
+  account: Prisma.UserGetPayload<{ select: typeof assigneeSelect }>,
+): boolean {
+  const role = account.role.code;
+  const permissions = ROLE_PERMISSION_CODES[role];
+  return [PermissionCodes.ISSUE_READ, PermissionCodes.ISSUE_TRANSITION].every(
+    (permission) =>
+      permissions.includes(permission) &&
+      (role === 'SYSTEM_ADMIN' ||
+        account.permission_codes === null ||
+        (Array.isArray(account.permission_codes) &&
+          account.permission_codes.includes(permission))),
+  );
+}
+
+async function assertAssigneeAccount(
+  database: Pick<Prisma.TransactionClient, 'user'>,
+  ownerId: string,
+  projectId?: string,
+): Promise<void> {
+  const owner = await database.user.findFirst({
+    where: { ...assigneeAccountWhere(projectId), id: ownerId },
+    select: assigneeSelect,
   });
-  if (!owner) invalid('owner_id', '负责人必须是当前项目的有效成员');
+  if (!owner || !canHandleIssues(owner)) {
+    invalid(
+      'owner_id',
+      projectId
+        ? '负责人必须是当前项目中有问题处理权限的有效成员'
+        : '请选择已启用且有问题处理权限的员工',
+    );
+  }
 }
 
 function toHistoryEvent(
@@ -684,6 +865,7 @@ function toSummary(issue: {
   project_id: string;
   creator_id: string;
   owner_id: string | null;
+  owner?: { display_name: string } | null;
   title: string;
   description: string;
   equipment: string | null;
@@ -706,6 +888,7 @@ function toSummary(issue: {
     project_id: issue.project_id,
     creator_id: issue.creator_id,
     ...(issue.owner_id ? { owner_id: issue.owner_id } : {}),
+    ...(issue.owner ? { owner_name: issue.owner.display_name } : {}),
     title: issue.title,
     description: issue.description,
     ...(issue.equipment ? { equipment: issue.equipment } : {}),

@@ -11,6 +11,7 @@ import type { IssueAttachmentSummary, UserSummary } from '@wztk/contracts';
 
 import { DatabaseService } from '../../infrastructure/database/database.service';
 import { ProjectDataScopeService } from '../authorization/project-data-scope.service';
+import { issueRecordFilter } from '../issues/issue-record-scope';
 
 export const ISSUE_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -42,10 +43,9 @@ export class IssueAttachmentsService {
   ) {}
 
   async list(user: UserSummary, projectId: string, issueId: string) {
-    await this.projectScope.assertProjectAccess(user, projectId, 'READ');
-    await this.assertIssue(this.database, user, projectId, issueId, 'READ');
+    const issue = await this.readableIssue(user, projectId, issueId);
     const attachments = await this.database.attachment.findMany({
-      where: this.imageFilter(projectId, issueId),
+      where: { ...this.imageFilter(projectId, issueId), issue },
       select: imageMetadata,
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
     });
@@ -131,10 +131,13 @@ export class IssueAttachmentsService {
     issueId: string,
     attachmentId: string,
   ) {
-    await this.projectScope.assertProjectAccess(user, projectId, 'READ');
-    await this.assertIssue(this.database, user, projectId, issueId, 'READ');
+    const issue = await this.readableIssue(user, projectId, issueId);
     const image = await this.database.attachment.findFirst({
-      where: { ...this.imageFilter(projectId, issueId), id: attachmentId },
+      where: {
+        ...this.imageFilter(projectId, issueId),
+        id: attachmentId,
+        issue,
+      },
       select: { mime_type: true, content: { select: { bytes: true } } },
     });
     if (!image?.content || !Object.hasOwn(extensions, image.mime_type)) {
@@ -158,6 +161,31 @@ export class IssueAttachmentsService {
       deleted_at: null,
       content: { isNot: null },
     };
+  }
+
+  private async readableIssue(
+    user: UserSummary,
+    projectId: string,
+    issueId: string,
+  ) {
+    const where = issueRecordFilter(
+      user,
+      this.projectScope.buildProjectFilter(user, 'READ'),
+      projectId,
+      issueId,
+    );
+    const issue = await this.database.issue.findFirst({
+      where,
+      select: { id: true },
+    });
+    if (!issue) {
+      await this.projectScope.assertProjectAccess(user, projectId, 'READ');
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: '找不到该项目的问题。',
+      });
+    }
+    return where;
   }
 
   private async assertIssue(
