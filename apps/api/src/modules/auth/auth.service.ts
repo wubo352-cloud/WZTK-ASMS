@@ -76,6 +76,7 @@ export class AuthService {
     await this.users.createSession({
       userId: user.id,
       refreshTokenHash: refreshToken.hash,
+      credentialVersion: user.credential_version ?? 1,
       expiresAt: refreshToken.expiresAt,
       userAgent: context.userAgent,
       ipHash: context.ip ? this.hashIp(context.ip) : undefined,
@@ -84,7 +85,7 @@ export class AuthService {
 
     return {
       data: {
-        ...this.accessTokens.sign(user.id),
+        ...this.accessTokens.sign(user.id, user.credential_version),
         user: this.toUserSummary(user),
       },
       refreshToken: refreshToken.rawToken,
@@ -106,24 +107,29 @@ export class AuthService {
     const now = new Date();
 
     this.assertSessionCanRefresh(session, now);
-    if (session.user.deleted_at) {
+    if (
+      session.user.deleted_at ||
+      (session.credential_version ?? 1) !==
+        (session.user.credential_version ?? 1)
+    ) {
       throw this.invalidCredentials();
     }
 
     await this.assertUserCanAuthenticate(session.user);
 
     const nextRefreshToken = this.refreshTokens.issue(now);
-    await this.users.revokeSession(session.id, now);
-    await this.users.createSession({
+    const rotated = await this.users.rotateSession(session.id, now, {
       userId: session.user_id,
       refreshTokenHash: nextRefreshToken.hash,
+      credentialVersion: session.credential_version ?? 1,
       expiresAt: nextRefreshToken.expiresAt,
       userAgent: context.userAgent,
       ipHash: context.ip ? this.hashIp(context.ip) : undefined,
     });
+    if (!rotated) throw this.invalidCredentials();
 
     return {
-      data: this.accessTokens.sign(session.user_id),
+      data: this.accessTokens.sign(session.user_id, session.credential_version),
       refreshToken: nextRefreshToken.rawToken,
       refreshTokenMaxAgeSeconds: nextRefreshToken.maxAgeSeconds,
     };
@@ -153,7 +159,12 @@ export class AuthService {
     const claims = this.accessTokens.verify(rawAccessToken);
     const user = await this.users.findCurrentUserById(claims.sub);
 
-    if (!user || user.deleted_at || user.status !== 'ACTIVE') {
+    if (
+      !user ||
+      user.deleted_at ||
+      user.status !== 'ACTIVE' ||
+      (claims.credential_version ?? 1) !== (user.credential_version ?? 1)
+    ) {
       throw this.invalidCredentials();
     }
 
@@ -230,6 +241,15 @@ export class AuthService {
       display_name: user.display_name,
       role_code: user.role.code,
       status: user.status,
+      ...(user.position_code !== undefined && {
+        position_code: user.position_code,
+        department_code: user.department_code ?? null,
+        report_scope: user.report_scope ?? null,
+        project_scope: user.project_scope ?? null,
+      }),
+      ...(user.permission_codes !== undefined && {
+        permission_codes: user.permission_codes,
+      }),
     };
   }
 

@@ -24,6 +24,11 @@ import { PrismaAuthUserRepository } from './repositories/prisma-auth-user.reposi
       useClass: PrismaAuthUserRepository,
     },
   ],
-  exports: [AuthService, AccessTokenGuard, AUTH_USER_REPOSITORY],
+  exports: [
+    AuthService,
+    AccessTokenGuard,
+    AUTH_USER_REPOSITORY,
+    PasswordHasher,
+  ],
 })
 export class AuthModule {}

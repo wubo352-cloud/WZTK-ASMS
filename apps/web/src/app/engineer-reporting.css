@@ -1,0 +1,45 @@
+.engineer-reporting {
+  min-width: 0;
+  margin-bottom: 1rem;
+}
+
+.engineer-reporting__filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.engineer-reporting__filters select {
+  width: 100%;
+}
+
+.engineer-reporting__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block: 0.75rem;
+}
+
+.engineer-reporting__table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.engineer-reporting__table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.engineer-reporting__table th,
+.engineer-reporting__table td {
+  padding: 0.65rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.engineer-reporting__table thead th {
+  background: #f6f9fd;
+}

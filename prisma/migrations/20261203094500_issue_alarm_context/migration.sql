@@ -1,0 +1,1 @@
+ALTER TABLE `issues` ADD COLUMN `alarm_code` VARCHAR(80) NULL;

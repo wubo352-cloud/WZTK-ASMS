@@ -5,6 +5,7 @@ import jwt, { type JwtPayload } from 'jsonwebtoken';
 interface AccessTokenClaims extends JwtPayload {
   readonly sub: string;
   readonly typ: 'access';
+  readonly credential_version?: number;
 }
 
 export interface AccessTokenResult {
@@ -16,7 +17,7 @@ export interface AccessTokenResult {
 export class AccessTokenService {
   constructor(private readonly config: ConfigService) {}
 
-  sign(userId: string): AccessTokenResult {
+  sign(userId: string, credentialVersion = 1): AccessTokenResult {
     const expiresIn = this.config.getOrThrow<number>(
       'ACCESS_TOKEN_TTL_SECONDS',
     );
@@ -24,6 +25,7 @@ export class AccessTokenService {
       {
         sub: userId,
         typ: 'access',
+        credential_version: credentialVersion,
       },
       this.config.getOrThrow<string>('JWT_ACCESS_SECRET'),
       {
@@ -48,7 +50,10 @@ export class AccessTokenService {
         typeof payload !== 'object' ||
         payload === null ||
         typeof payload.sub !== 'string' ||
-        payload.typ !== 'access'
+        payload.typ !== 'access' ||
+        (payload.credential_version !== undefined &&
+          (!Number.isSafeInteger(payload.credential_version) ||
+            payload.credential_version < 1))
       ) {
         throw new UnauthorizedException({
           code: 'UNAUTHORIZED',

@@ -1,0 +1,157 @@
+.issue-queue-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+}
+
+.issue-queue-shortcuts button {
+  min-height: 44px;
+}
+
+.issue-queue-cards {
+  display: none;
+}
+
+.issue-register-extra-filters summary,
+.issue-weekly-panel summary {
+  width: fit-content;
+  min-height: 44px;
+  cursor: pointer;
+  padding-block: 0.55rem;
+  color: #164578;
+}
+
+.issue-register-extra-filters .issue-register-filters {
+  margin-bottom: 0.7rem;
+}
+
+.issue-weekly-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.65rem;
+}
+
+.issue-weekly-controls label,
+.issue-weekly-status {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.issue-weekly-status {
+  width: fit-content;
+  margin-bottom: 0.75rem;
+}
+
+.issue-weekly-preview {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 0.75rem;
+}
+
+.issue-weekly-preview table {
+  width: 100%;
+  min-width: 28rem;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.issue-weekly-preview th,
+.issue-weekly-preview td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 700px) {
+  .issue-register .issue-register-scroll {
+    display: none;
+  }
+
+  .issue-register .issue-register-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .issue-register-filters label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .issue-register-filters input,
+  .issue-register-filters select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .issue-queue-shortcuts button {
+    padding-inline: 0.65rem;
+  }
+
+  .issue-queue-cards {
+    display: grid;
+    gap: 0.65rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .issue-queue-card {
+    padding: 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: #fff;
+    overflow-wrap: anywhere;
+  }
+
+  .issue-queue-card-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.35rem 0.6rem;
+  }
+
+  .issue-queue-card-heading > div {
+    flex: 1 1 9rem;
+    min-width: 0;
+  }
+
+  .issue-queue-card-heading p,
+  .issue-queue-card-project {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .issue-queue-card-heading h2 {
+    margin: 0.25rem 0;
+    font-size: 1.05rem;
+    line-height: 1.45;
+  }
+
+  .issue-queue-card-heading a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .issue-queue-card-meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin: 0.6rem 0 0;
+  }
+
+  .issue-queue-card-meta dt {
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .issue-queue-card-meta dd {
+    margin: 0.2rem 0 0;
+  }
+
+  .issue-queue-card-meta .issue-queue-overdue {
+    color: #9c2726;
+    font-weight: 600;
+  }
+}

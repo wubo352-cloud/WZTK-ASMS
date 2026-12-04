@@ -1,0 +1,8 @@
+ALTER TABLE `users`
+  ADD COLUMN `position_code` ENUM('GENERAL_MANAGER', 'PROJECT_DIRECTOR', 'R_AND_D_DIRECTOR', 'AFTER_SALES_DIRECTOR', 'PLC_SUPERVISOR', 'PC_SUPERVISOR', 'AFTER_SALES_SUPERVISOR', 'PC_ENGINEER', 'PLC_ENGINEER', 'AFTER_SALES_ENGINEER') NULL,
+  ADD COLUMN `department_code` ENUM('EXECUTIVE', 'PROJECT', 'R_AND_D', 'PC', 'PLC', 'AFTER_SALES') NULL,
+  ADD COLUMN `report_scope` ENUM('SELF', 'PROJECTS', 'DEPARTMENT', 'COMPANY') NULL,
+  ADD COLUMN `project_scope` ENUM('ROLE_DEFAULT', 'ASSIGNED') NULL,
+  ADD COLUMN `permission_codes` JSON NULL,
+  ADD COLUMN `credential_version` INTEGER NOT NULL DEFAULT 1,
+  ADD INDEX `users_department_code_position_code_idx` (`department_code`, `position_code`);

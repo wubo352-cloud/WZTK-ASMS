@@ -39,6 +39,13 @@ class AuthorizationTestController {
   protectedAction(): { readonly data: { readonly allowed: true } } {
     return { data: { allowed: true } };
   }
+
+  @Get('work-report')
+  @RequirePermission(PermissionCodes.DAILY_REPORT_CREATE)
+  @UseGuards(PermissionGuard)
+  workReport(): { readonly data: { readonly allowed: true } } {
+    return { data: { allowed: true } };
+  }
 }
 
 describe('Authorization runtime foundation', () => {
@@ -52,6 +59,7 @@ describe('Authorization runtime foundation', () => {
         PermissionCodes.PROJECT_READ,
         PermissionCodes.PROJECT_MEMBER_READ,
         PermissionCodes.DAILY_REPORT_READ,
+        PermissionCodes.DAILY_REPORT_EXPORT,
         PermissionCodes.ISSUE_READ,
         PermissionCodes.DASHBOARD_READ,
       ],
@@ -65,16 +73,20 @@ describe('Authorization runtime foundation', () => {
         PermissionCodes.PROJECT_MEMBER_MANAGE,
         PermissionCodes.DAILY_REPORT_READ,
         PermissionCodes.DAILY_REPORT_CREATE,
+        PermissionCodes.DAILY_REPORT_EXPORT,
         PermissionCodes.DAILY_REPORT_MANAGE,
         PermissionCodes.ISSUE_READ,
         PermissionCodes.ISSUE_CREATE,
         PermissionCodes.ISSUE_TRANSITION,
+        PermissionCodes.ISSUE_ASSIGN_COMPANY,
         PermissionCodes.ISSUE_CLOSE,
+        PermissionCodes.DASHBOARD_READ,
       ],
       ENGINEER: [
         PermissionCodes.PROJECT_READ,
         PermissionCodes.DAILY_REPORT_READ,
         PermissionCodes.DAILY_REPORT_CREATE,
+        PermissionCodes.DAILY_REPORT_EXPORT,
         PermissionCodes.ISSUE_READ,
         PermissionCodes.ISSUE_CREATE,
         PermissionCodes.ISSUE_TRANSITION,
@@ -106,6 +118,33 @@ describe('Authorization runtime foundation', () => {
         }),
       );
     });
+
+    it('allows a project manager to read scoped Dashboard data but denies an engineer', () => {
+      expect(
+        authorization.hasPermission(
+          'PROJECT_MANAGER',
+          PermissionCodes.DASHBOARD_READ,
+        ),
+      ).toBe(true);
+      expect(
+        authorization.hasPermission('ENGINEER', PermissionCodes.DASHBOARD_READ),
+      ).toBe(false);
+    });
+
+    it('prevents an executive viewer from creating or editing business records', () => {
+      expect(() =>
+        authorization.assertPermission(
+          'EXECUTIVE_VIEWER',
+          PermissionCodes.ISSUE_CREATE,
+        ),
+      ).toThrow(expect.objectContaining({ status: 403 }));
+      expect(() =>
+        authorization.assertPermission(
+          'EXECUTIVE_VIEWER',
+          PermissionCodes.DAILY_REPORT_MANAGE,
+        ),
+      ).toThrow(expect.objectContaining({ status: 403 }));
+    });
   });
 
   describe('permission guard integration', () => {
@@ -135,6 +174,13 @@ describe('Authorization runtime foundation', () => {
           contextRequest.requestId = 'authorization-test-request';
           if (role) {
             contextRequest.user = buildUser(role);
+            const custom = rawRequest.header('x-test-permissions');
+            if (custom) {
+              contextRequest.user = {
+                ...contextRequest.user,
+                permission_codes: custom.split(',') as PermissionCode[],
+              };
+            }
           }
           next();
         },
@@ -187,6 +233,24 @@ describe('Authorization runtime foundation', () => {
         .set('x-test-authenticated-role', 'SYSTEM_ADMIN')
         .expect(200, { data: { allowed: true } });
     });
+
+    it('enforces per-person narrowing and cannot add system administration to a business role', async () => {
+      await request(app.getHttpServer())
+        .get('/api/v1/authorization-test/work-report')
+        .set('x-test-authenticated-role', 'ENGINEER')
+        .set('x-test-permissions', PermissionCodes.PROJECT_READ)
+        .expect(403);
+      await request(app.getHttpServer())
+        .get('/api/v1/authorization-test/work-report')
+        .set('x-test-authenticated-role', 'ENGINEER')
+        .set('x-test-permissions', PermissionCodes.DAILY_REPORT_CREATE)
+        .expect(200, { data: { allowed: true } });
+      await request(app.getHttpServer())
+        .get('/api/v1/authorization-test/system-admin')
+        .set('x-test-authenticated-role', 'ENGINEER')
+        .set('x-test-permissions', PermissionCodes.SYSTEM_ADMIN)
+        .expect(403);
+    });
   });
 
   describe('project data scope', () => {
@@ -223,6 +287,37 @@ describe('Authorization runtime foundation', () => {
       await expect(
         scope.canAccessProject(user, 'project-1', 'READ', AS_OF),
       ).resolves.toBe(true);
+      await expect(
+        scope.canAccessProject(user, 'project-1', 'MANAGE', AS_OF),
+      ).resolves.toBe(true);
+    });
+
+    it('limits an otherwise global role to assigned projects in individual and query checks', async () => {
+      const user = {
+        ...buildUser('AFTER_SALES_SUPERVISOR'),
+        project_scope: 'ASSIGNED' as const,
+      };
+      repository.findProjectScope.mockResolvedValue(buildProjectScope());
+      await expect(
+        scope.canAccessProject(user, 'project-1', 'READ', AS_OF),
+      ).resolves.toBe(false);
+      expect(scope.buildProjectFilter(user, 'MANAGE', AS_OF)).toEqual({
+        deleted_at: null,
+        OR: [
+          { manager_id: user.id },
+          {
+            members: {
+              some: expect.objectContaining({
+                user_id: user.id,
+                deleted_at: null,
+              }),
+            },
+          },
+        ],
+      });
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({ membership: activeMembership() }),
+      );
       await expect(
         scope.canAccessProject(user, 'project-1', 'MANAGE', AS_OF),
       ).resolves.toBe(true);
@@ -398,6 +493,50 @@ describe('Authorization runtime foundation', () => {
         },
         status: 403,
       });
+    });
+
+    it('prevents a project manager from business writes on a membership-only project', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({
+          managerId: 'another-user',
+          membership: activeMembership(),
+        }),
+      );
+
+      await expect(
+        scope.assertProjectBusinessWrite(
+          buildUser('PROJECT_MANAGER'),
+          'project-1',
+          AS_OF,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('prevents an engineer from reading an unrelated project', async () => {
+      repository.findProjectScope.mockResolvedValue(buildProjectScope());
+
+      await expect(
+        scope.assertProjectAccess(
+          buildUser('ENGINEER'),
+          'project-1',
+          'READ',
+          AS_OF,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('lets an engineer write business records only within an active membership', async () => {
+      repository.findProjectScope.mockResolvedValue(
+        buildProjectScope({ membership: activeMembership() }),
+      );
+
+      await expect(
+        scope.assertProjectBusinessWrite(
+          buildUser('ENGINEER'),
+          'project-1',
+          AS_OF,
+        ),
+      ).resolves.toBeUndefined();
     });
   });
 });

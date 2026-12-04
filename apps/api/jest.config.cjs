@@ -2,7 +2,7 @@ module.exports = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   rootDir: 'src',
   testEnvironment: 'node',
-  testRegex: '.*\\.e2e-spec\\.ts$',
+  testRegex: '.*[.-]spec\\.ts$',
   setupFiles: ['<rootDir>/tests/env.ts'],
   transform: {
     '^.+\\.ts$': [
